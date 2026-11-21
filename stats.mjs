@@ -15,6 +15,29 @@ export function registerSessionTeams(state, colors) {
   }
 }
 
+// Team colors are presentation labels as well as the current statistics keys.
+// Move the accumulated record when a session-only color changes so the same
+// team remains one row in the final report.
+export function renameTrackedTeam(state, oldColor, newColor) {
+  if (oldColor === newColor) return state;
+  if (state.currentGameStat) {
+    state.currentGameStat.colors = state.currentGameStat.colors.map(color => color === oldColor ? newColor : color);
+  }
+  if (state.sessionResults?.[oldColor]) {
+    const previous = state.sessionResults[oldColor];
+    const existing = state.sessionResults[newColor] || {games:0, playingMs:0};
+    state.sessionResults[newColor] = {
+      games: existing.games + previous.games,
+      playingMs: existing.playingMs + previous.playingMs
+    };
+    delete state.sessionResults[oldColor];
+  }
+  if (Array.isArray(state.sessionTeamOrder)) {
+    state.sessionTeamOrder = [...new Set(state.sessionTeamOrder.map(color => color === oldColor ? newColor : color))];
+  }
+  return state;
+}
+
 export function beginGameTracking(state, at, colors) {
   beginSessionTracking(state, at);
   registerSessionTeams(state, colors);

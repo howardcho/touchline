@@ -1,5 +1,5 @@
 import {settleSession,prepareSessionGame,canStartGame,finishSession,sessionBoundary} from './session.mjs';
-import {beginSessionTracking,registerSessionTeams,beginGameTracking,accrueGameTracking,pauseGameTracking,completeGameTracking,discardGameTracking} from './stats.mjs';
+import {beginSessionTracking,registerSessionTeams,beginGameTracking,accrueGameTracking,pauseGameTracking,completeGameTracking,discardGameTracking,renameTrackedTeam} from './stats.mjs';
 export const TEAM_COUNTS = [2,3,4,5];
 export const SCHEDULES = {
   2: ['AB'],
@@ -238,6 +238,31 @@ export function rosterColorChoices(state, action, savedColors={}) {
   return [...new Set([...Object.values(savedColors),...PALETTE])].filter(c=>!planned.includes(c));
 }
 
+// Change a team's session-only presentation without changing its schedule slot,
+// game number, timer, or queued rotation. Matching occurrences in a queued
+// roster and prior segment labels follow the same team identity.
+export function changeTeamColor(state, oldColor, newColor, now=Date.now()) {
+  if(!PALETTE.includes(oldColor)||!PALETTE.includes(newColor))throw new Error('Choose a valid team color.');
+  settle(state,now);
+  if(state.finished)throw new Error('This session has ended. Return to selection to start another.');
+  const current=[...Object.values(state.colors),...Object.values(state.pendingTeams?.colors??{})];
+  if(!current.includes(oldColor))throw new Error('Choose a team in this session.');
+  const previouslyUsed=new Set([...(state.sessionTeamOrder??[]),...(state.teamHistory??[]).flatMap(item=>Object.values(item.colors??{}))]);
+  if(newColor!==oldColor && (current.includes(newColor)||previouslyUsed.has(newColor)))throw new Error('That color is already used by another team in this session.');
+  if(newColor===oldColor)return state;
+  const replace=colors=>Object.fromEntries(Object.entries(colors??{}).map(([team,color])=>[team,color===oldColor?newColor:color]));
+  state.colors=replace(state.colors);
+  if(state.pendingTeams)state.pendingTeams.colors=replace(state.pendingTeams.colors);
+  if(state.teamHistory)state.teamHistory=state.teamHistory.map(item=>({...item,colors:replace(item.colors)}));
+  renameTrackedTeam(state,oldColor,newColor);
+  if(state.teamLabels?.[oldColor]){
+    state.teamLabels[newColor]=state.teamLabels[oldColor];
+    delete state.teamLabels[oldColor];
+  }
+  state.sessionRoster=true;
+  return state;
+}
+
 // Display the imminent kickoff throughout changeover, including a queued roster.
 export function boardGames(state) {
   const waiting=!state.finished && ['changeover','countdown'].includes(state.phase);
@@ -293,6 +318,25 @@ export function upcomingGames(state, now=Date.now()) {
     kickoff+=state.gameMs+state.changeMs;
   }
   return games;
+}
+
+export function sessionGameEstimate(state, now=Date.now()) {
+  if(state.finished||!Number.isFinite(state.endAt))return null;
+  const main=boardGames(state)[0];
+  const kickoff=now+Math.max(0,state.remaining)+(state.phase==='game'?state.changeMs:0);
+  const available=state.endAt-kickoff,cycle=Math.max(1,state.gameMs+state.changeMs);
+  let futureCount=0;
+  if(state.endMode==='soft')futureCount=available>0?Math.ceil(available/cycle):0;
+  else {
+    const threshold=state.endMode==='full'?state.gameMs:Math.min(state.minGameMs??120000,state.gameMs);
+    futureCount=available>=threshold?Math.floor((available-threshold)/cycle)+1:0;
+  }
+  const includesMain=['changeover','countdown'].includes(state.phase);
+  return {
+    game:main.game,
+    total:Math.max(main.game,main.game+futureCount-(includesMain?1:0)),
+    endAt:state.endAt
+  };
 }
 
 export function jumpToUpcomingGame(state, offset, now=null) {

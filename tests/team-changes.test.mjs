@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fresh,toggle,settle,move,restartGame,changeTeamCount,changeTeamRoster,consecutiveColors,rosterColorChoices,upcomingGame,colorsForTeams,matchup,audit} from '../engine.mjs';
+import {fresh,toggle,settle,move,restartGame,changeTeamCount,changeTeamRoster,changeTeamColor,consecutiveColors,rosterColorChoices,upcomingGame,colorsForTeams,matchup,audit} from '../engine.mjs';
 import {timerCue} from '../sounds.mjs';
 const colors={A:'Purple',B:'Green',C:'Red',D:'Blue',E:'Yellow'};
 test('before kickoff, team changes apply immediately, retain order and clamp allowed counts',()=>{
@@ -86,4 +86,20 @@ test('already queued departures disappear while add choices exclude the planned 
  const s=fresh(4,colorsForTeams(4,colors));toggle(s,0);changeTeamRoster(s,'remove','Green',1000);
  assert.deepEqual(rosterColorChoices(s,'remove',colors),['Purple','Red','Blue']);
  const choices=rosterColorChoices(s,'add',colors);assert.ok(choices.includes('Green'));assert.ok(choices.includes('Orange'));assert.ok(!choices.includes('Purple'));
+});
+
+test('changing a live team color preserves its slot, timer, and accumulated statistics',()=>{
+ const s=fresh(4,colorsForTeams(4,colors),10000,5000);s.labelMode='letters';s.teamLabels={Purple:'A',Green:'B',Red:'C',Blue:'D'};
+ toggle(s,0);settle(s,2000);const deadline=s.deadline;
+ changeTeamColor(s,'Purple','Orange',2000);
+ assert.deepEqual(s.colors,{A:'Orange',B:'Green',C:'Red',D:'Blue'});assert.equal(s.game,1);assert.equal(s.running,true);assert.equal(s.deadline,deadline);
+ assert.deepEqual(s.currentGameStat.colors,['Orange','Green']);assert.equal(s.teamLabels.Orange,'A');assert.equal(s.teamLabels.Purple,undefined);
+ settle(s,10000);assert.equal(s.sessionResults.Orange.games,1);assert.equal(s.sessionResults.Orange.playingMs,10000);assert.equal(s.sessionResults.Purple,undefined);
+});
+
+test('changing a queued team color relabels that identity without altering the queued rotation',()=>{
+ const s=fresh(4,colorsForTeams(4,colors));toggle(s,0);changeTeamRoster(s,'add','Orange',1000);
+ changeTeamColor(s,'Orange','Pink',2000);
+ assert.equal(s.teams,4);assert.equal(s.game,1);assert.equal(s.colors.E,undefined);assert.equal(s.pendingTeams.teams,5);assert.equal(s.pendingTeams.colors.E,'Pink');
+ assert.throws(()=>changeTeamColor(s,'Pink','Green',2000),/already used/);
 });

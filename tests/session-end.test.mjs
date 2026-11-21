@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fresh,toggle,settle,adjustTime,changeTeamRoster} from '../engine.mjs';
+import {fresh,toggle,settle,adjustTime,changeTeamRoster,sessionGameEstimate} from '../engine.mjs';
 import {resolveSessionEnd} from '../session.mjs';
 function session(mode='hard',endAt=650000,minGameMs=60000){return {...fresh(5),endMode:mode,endAt,minGameMs};}
 test('hard stop plays a qualifying partial last game, soft finishes it, full-only skips it',()=>{
@@ -64,4 +64,13 @@ test('lineup callouts use persistent letter names when letter mode is selected',
  const s=fresh(4);s.labelMode='letters';s.teamLabels={Red:'A',Blue:'B',Green:'C',Black:'D'};
  assert.deepEqual(lineupFor(s,0).up,['A','B']);assert.deepEqual(lineupFor(s).up,['C','D']);
  assert.match(lineupFor(s).upText,/Team C and team D, you're up!/);
+});
+
+test('end-time game estimates follow hard, soft, and full-game finish rules',()=>{
+ assert.deepEqual(sessionGameEstimate(session('hard'),0),{game:1,total:3,endAt:650000});
+ assert.deepEqual(sessionGameEstimate(session('soft'),0),{game:1,total:3,endAt:650000});
+ assert.deepEqual(sessionGameEstimate(session('full'),0),{game:1,total:2,endAt:650000});
+ const changing=session('hard');toggle(changing,0);settle(changing,240000);
+ assert.equal(changing.phase,'changeover');assert.deepEqual(sessionGameEstimate(changing,240000),{game:2,total:3,endAt:650000});
+ const continuous=fresh(5);assert.equal(sessionGameEstimate(continuous,0),null);
 });

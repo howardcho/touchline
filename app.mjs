@@ -5,7 +5,7 @@ import {createSubstitutionApp} from './substitutions-ui.mjs';
 import {backgroundAudioEvents} from './background-audio.mjs';
 import {timerCue, timerLeadCue, changeoverCount, lineupFor} from './sounds.mjs';
 import {summarizeSession} from './stats.mjs';
-import {SCHEDULES, TEAM_COUNTS, PALETTE, validColors, applySettings, colorsForTeams, completeColors, GAME_MS, CHANGE_MS, MAX_DURATION_MS, matchup, audit, fresh, settle, toggle, move, restartGame, adjustTime, updateSessionTiming, jumpToBoardGame, jumpToUpcomingGame, upcomingGames, changeTeamRoster, upcomingGame, boardGames, consecutiveColors, rosterColorChoices, endSession} from './engine.mjs';
+import {SCHEDULES, TEAM_COUNTS, PALETTE, validColors, applySettings, colorsForTeams, completeColors, GAME_MS, CHANGE_MS, MAX_DURATION_MS, matchup, audit, fresh, settle, toggle, move, restartGame, adjustTime, updateSessionTiming, jumpToBoardGame, jumpToUpcomingGame, upcomingGames, changeTeamRoster, changeTeamColor, upcomingGame, boardGames, sessionGameEstimate, consecutiveColors, rosterColorChoices, endSession} from './engine.mjs';
 const $ = id => document.getElementById(id);
 let state = null, wakeLock = null, wantWake = false, preparingStart = false;
 const KEY = 'touchline-session-v1';
@@ -66,9 +66,9 @@ function teamHTML(team,colors=state.colors) {
   const color=colors[team];
   if(state.labelMode==='letters'){
     const letter=state.teamLabels?.[color]??team;
-    return `<span class="team-letter letter-name" data-label-mode="letters"><span class="letter-marker" aria-hidden="true">${letter}</span>Team ${letter}</span>`;
+    return `<span class="team-letter letter-name" data-label-mode="letters" data-team="${team}" data-team-color="${color}" title="Change Team ${letter} color"><span class="letter-marker" aria-hidden="true">${letter}</span>Team ${letter}</span>`;
   }
-  return `<span class="team-letter" data-color="${color}"><svg class="team-flag" viewBox="0 0 80 64" aria-hidden="true" focusable="false"><path class="flag-pole" d="M12 7v51"/><path class="flag-cloth" d="M13 10C32 0 48 20 69 9v33C48 53 32 33 13 43Z"/><path class="flag-fold" d="M41 11c9 3 18 4 28-2v33c-10 6-19 5-28 2Z"/></svg>${color}</span>`;
+  return `<span class="team-letter" data-color="${color}" data-team="${team}" data-team-color="${color}" title="Change ${color} team color"><svg class="team-flag" viewBox="0 0 80 64" aria-hidden="true" focusable="false"><path class="flag-pole" d="M12 7v51"/><path class="flag-cloth" d="M13 10C32 0 48 20 69 9v33C48 53 32 33 13 43Z"/><path class="flag-fold" d="M41 11c9 3 18 4 28-2v33c-10 6-19 5-28 2Z"/></svg>${color}</span>`;
 }
 function iconButtonLabel(id,label,mode='',visibleLabel=label) {
   const button=$(id);button.setAttribute('aria-label',label);button.title=label;
@@ -99,11 +99,12 @@ function render() {
   ensureTeamLabels();
   const {teams,game,phase,running,remaining,gameMs,changeMs} = state, changing=phase==='changeover',opening=phase==='countdown';
   const displayed=boardGames(state),main=displayed[0];
+  const estimate=sessionGameEstimate(state,Date.now());
   $('team-summary').textContent = `${SCHEDULES[teams].length}-GAME ROTATION`;
   $('game-number').textContent = `GAME ${main.game}`;
   for(const [i,id] of ['now','next'].entries()) {
     const upcoming=displayed[i],m=upcoming.match;
-    $(id+'-title').textContent=upcoming.title;
+    $(id+'-title').textContent=i===0&&estimate?`GAME ${estimate.game} OF ${estimate.total} BEFORE ${new Date(estimate.endAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}).toUpperCase()}`:upcoming.title;
     $(id+'-match').innerHTML=matchHTML(m,upcoming.colors);
     $(id+'-match').setAttribute('aria-label',`${matchupName(m[0],upcoming.colors)} versus ${matchupName(m[1],upcoming.colors)}`);
     if(i>0) {
@@ -270,6 +271,40 @@ $('roster-form').onsubmit=event=>{
     persist();render();$('roster-dialog').close();
     announce(state.pendingTeams?'Roster change queued for next game.':`${state.teams} teams. Fresh cycle ready.`);
   } catch(error){$('roster-error').textContent=error.message;}
+};
+let colorTeam='';
+function openTeamColorPicker(color) {
+  if(!state||state.finished)return;
+  colorTeam=color;
+  const label=identityName(color),used=new Set([
+    ...Object.values(state.colors),
+    ...Object.values(state.pendingTeams?.colors??{}),
+    ...(state.sessionTeamOrder??[]),
+    ...(state.teamHistory??[]).flatMap(item=>Object.values(item.colors??{}))
+  ]);
+  const choices=[color,...PALETTE.filter(candidate=>candidate!==color&&!used.has(candidate))];
+  $('team-color-title').textContent=`Change ${label}`;
+  $('team-color-description').textContent=state.labelMode==='letters'
+    ? `${label} currently uses ${color}. This changes its color for this session only; its rotation position and game history stay the same.`
+    : `Choose a new color for the ${color} team. Its rotation position, timer, and game history stay the same.`;
+  $('team-color-choice').innerHTML=choices.map(candidate=>`<option value="${candidate}" ${candidate===color?'selected':''}>${candidate}${candidate===color?' (current)':''}</option>`).join('');
+  $('team-color-error').textContent='';
+  $('team-color-dialog').showModal();
+}
+$('board').addEventListener('click',event=>{
+  const team=event.target.closest?.('.team-letter[data-team-color]');
+  if(!team)return;
+  event.preventDefault();event.stopPropagation();openTeamColorPicker(team.dataset.teamColor);
+});
+$('cancel-team-color').onclick=()=>$('team-color-dialog').close();
+$('team-color-form').onsubmit=event=>{
+  event.preventDefault();
+  try {
+    tick();const next=$('team-color-choice').value,previous=colorTeam,previousName=identityName(previous);
+    if(next===previous){$('team-color-dialog').close();return;}
+    changeTeamColor(state,previous,next,Date.now());ensureTeamLabels();
+    persist();render();$('team-color-dialog').close();announce(`${previousName} changed from ${previous} to ${next}. Rotation unchanged.`);
+  } catch(error){$('team-color-error').textContent=error.message;}
 };
 $('cancel-team-change').onclick=()=>{delete state.pendingTeams;persist();render();announce('Team-count change canceled.');};
 $('restart-game').onclick=()=>{
