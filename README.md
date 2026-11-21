@@ -7,7 +7,7 @@ Aged Athletics is the single-page public site at **agedathletics.com**. It showc
 - **Android:** open `android/` in Android Studio, connect a phone with USB debugging enabled, and Run. See [Android installation and build instructions](android/README.md).
 - **iPad:** open `ios/Touchline.xcodeproj` in Xcode, select your signing team and connected iPad, and Run. See [iPad installation instructions](ios/README.md). Free Apple development signing expires after seven days.
 
-Both apps bundle the interface and all audio for offline use. Native audio ducks other music during cues; Android Spotify ducking has been confirmed on Pixel. Neither app is listed in a public app store yet.
+Both apps bundle the interface and all audio for offline use. Native audio ducks other music during cues, and an active rotation keeps scheduled warnings, countdowns, whistles, and callouts running when Touchline is in the background. Android Spotify ducking has been confirmed on Pixel.
 
 ## What Touchline does
 
@@ -20,7 +20,7 @@ Team Rotations includes:
 
 - Repeating rotations for two to five teams, labeled with ordered colors or Team A–E.
 - Large now-playing and up-next matchups, plus a tappable list of every game that fits before the session ends.
-- Optional game/changeover timers, a five-second opening countdown, pause/resume, restart, and ±30-second controls.
+- Optional game/changeover timers, a five-second opening countdown, pause/resume, restart, and ±10-second controls.
 - Full-screen match clock; portrait and landscape layouts.
 - Referee whistles, spoken warnings, warning-specific team callouts, and optional stadium crowd.
 - Team naming, session timing, finish rules, and audio can be changed during play; an optional checkbox saves those choices as that team count's defaults.

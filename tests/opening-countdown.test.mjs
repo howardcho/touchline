@@ -10,7 +10,7 @@ test('initial countdown lasts five seconds then starts game one with its full co
 });
 test('countdown pauses, survives serialization, resumes, and cannot be extended by timer adjustments',()=>{
  let s=opening();toggle(s,0);toggle(s,1600);assert.equal(s.remaining,3400);s=JSON.parse(JSON.stringify(s));
- const old=structuredClone(s);adjustTime(s,30000,5000);assert.deepEqual(s,old);
+ const old=structuredClone(s);adjustTime(s,10000,5000);assert.deepEqual(s,old);
  toggle(s,10000);settle(s,13399);assert.equal(s.phase,'countdown');settle(s,13400);assert.equal(s.remaining,s.gameMs);assert.equal(s.phase,'game');
 });
 test('disabling initial countdown starts immediately and restarting an underway game does not repeat it',()=>{

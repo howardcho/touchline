@@ -384,3 +384,10 @@ body:has(#board.clock-view:not([hidden]))>header,body:has(#board.clock-view:not(
 .sub-summary-actions{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;margin-top:18px}.sub-summary-actions>*{min-height:52px}
 @media(max-width:720px){.sub-workspace-toolbar{align-items:stretch}.sub-workspace-toolbar #sub-add-player-open{min-width:max-content}.sub-combined-lineup{grid-template-columns:1fr}.sub-combined-lineup section:last-child{padding:12px 0 0;border-left:0;border-top:1px solid #d4dacd}.sub-live-group{min-height:0}.sub-player-dialog .sub-add-player{grid-template-columns:1fr 90px}}
 @media(max-width:460px){.sub-workspace-toolbar{display:grid}.sub-workspace-toolbar #sub-add-player-open{width:100%}.sub-live-layout{gap:12px}.sub-clock-card{min-height:210px}.sub-live-group{padding:14px}.sub-group-tabs{margin-bottom:8px}.sub-live-group-top strong{font-size:25px}.sub-summary-actions{grid-template-columns:1fr}}
+
+/* Keep the session identity and roster controls together, and give the live board more room. */
+.board-title{min-width:0}.board-session-line{display:flex;align-items:center;gap:14px}.board-session-line .roster-controls{display:flex;align-items:center;gap:6px;flex-shrink:0}.board-session-line .roster-controls .quiet{width:44px;min-width:44px;min-height:44px;padding:0;font-size:20px}.board-session-line .roster-controls strong{min-width:24px;text-align:center;font-size:14px}
+#board:not(.clock-view) .game-layout{grid-template-columns:minmax(0,1.65fr) minmax(240px,.75fr)}
+#board:not(.clock-view) .roster-bar{margin-bottom:8px}
+@media(max-width:780px) and (min-width:601px){#board:not(.clock-view) .game-layout{grid-template-columns:minmax(0,1.38fr) minmax(220px,.62fr)}}
+@media(min-width:650px) and (max-height:500px){#board:not(.clock-view) .roster-bar{display:none}}

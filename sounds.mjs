@@ -16,6 +16,8 @@ export const AUDIO_FILES = Object.freeze({
   referee:'referee.mp3', crowd:'crowd.mp3', minute:'minute.mp3', thirty:'thirty.mp3', ten:'ten.mp3', substitution:'substitution.mp3',
   ...Object.fromEntries([1,2,3,4,5].map(n=>[`count-${n}`,`count-${n}.mp3`]))
 });
+// Trim only measured leading room tone so the first audible syllable lands on the clock boundary.
+export const AUDIO_START_OFFSETS = Object.freeze({'count-3':0.05,'count-4':0.07,'count-5':0.11,thirty:0.10,ten:0.06});
 export const SOUND_PLANS = {
   start: [{at:0, duration:1.25, frequency:2600, type:'sine', volume:0.17}],
   count: [{at:0, duration:0.12, frequency:880, type:'sine', volume:0.14}],

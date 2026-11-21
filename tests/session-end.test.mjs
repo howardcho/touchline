@@ -24,8 +24,8 @@ test('full games exactly fitting the end time are played, with no trailing chang
 });
 test('pause does not shift hard end time; resume and added time remain capped',()=>{
  const s=session('hard',300000);toggle(s,0);toggle(s,60000);assert.equal(s.remaining,180000);
- toggle(s,180000);assert.equal(s.remaining,120000);adjustTime(s,30000,200000);assert.equal(s.deadline,300000);
- settle(s,300000);assert.equal(s.finished,true);assert.equal(s.finishedAt,300000);adjustTime(s,30000,310000);assert.equal(s.remaining,0);
+ toggle(s,180000);assert.equal(s.remaining,120000);adjustTime(s,10000,200000);assert.equal(s.deadline,300000);
+ settle(s,300000);assert.equal(s.finished,true);assert.equal(s.finishedAt,300000);adjustTime(s,10000,310000);assert.equal(s.remaining,0);
 });
 test('hard and manual sessions expire while paused, but soft can resume an underway game',()=>{
  const hard=session();settle(hard,650000);assert.equal(hard.finished,true);

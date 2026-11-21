@@ -34,7 +34,7 @@ test('native team speech uses complete clips and countdown cancels competing cue
  assert.equal(clips[0].name,'up-Red-Blue');assert.equal(clips[0].at,3.55);
  assert.equal(clips[1].name,'deck-Black-Purple');assert.equal(clips[1].at,5.1);
  sounds.sayCount(5);assert.deepEqual(commands.slice(-4).map(command=>command.group),['whistle','crowd','voice','voice']);
- assert.equal(commands.at(-1).name,'count-5');
+ assert.equal(commands.at(-1).name,'count-5');assert.equal(commands.at(-1).offset,.11);
  sounds.previewCountdown();sounds.stop();assert.equal(sounds.previewTimers.size,0);assert.equal(commands.at(-1).action,'stop');assert.ok(sounds.generation>0);
 });
 test('letter team callouts use native device speech with the requested delay',async()=>{
@@ -51,6 +51,17 @@ test('native pre-duck can be canceled before its queued cue plays',async()=>{
  assert.equal(sounds.prime(),true);sounds.stop();
  const actions=commands.slice(1).map(({action})=>action);
  assert.equal(actions[0],'prime');assert.equal(actions.at(-1),'stop');assert.ok(actions.indexOf('prime')<actions.indexOf('stop'));
+});
+test('native background schedule expands warnings and final whistle into recorded commands',async()=>{
+ const {sounds,commands}=fixture();await sounds.unlock();
+ const audio={sounds:true,crowd:true,audioCues:{start:true,minute:true,thirty:true,ten:true,whistle:true,countdown:true,lineup:true},warningCallouts:{minute:false,thirty:false,ten:true}};
+ sounds.scheduleBackground([{at:10000,type:'warning',cue:'ten',teams:['Red','Blue']},{at:20000,type:'whistle',teams:['Green','Black']}],audio);
+ const schedule=commands.at(-1);assert.equal(schedule.action,'schedule');assert.equal(schedule.events.length,2);
+ assert.equal(schedule.events[0].at,10);assert.ok(schedule.events[0].commands.some(command=>command.name==='ten'));
+ assert.ok(schedule.events[0].commands.some(command=>command.name==='deck-Red-Blue'));
+ assert.deepEqual(schedule.events[1].commands.filter(command=>command.name==='referee').map(command=>command.at),[0,.85,1.75]);
+ assert.ok(schedule.events[1].commands.some(command=>command.name==='up-Green-Black'));
+ sounds.cancelBackground();assert.equal(commands.at(-1).action,'cancelSchedule');
 });
 test('offline packaged UI boots with native audio and preserves shared settings/session separation',()=>{
  execFileSync('python3',['ios/prepare_web.py'],{cwd:new URL('..',import.meta.url)});

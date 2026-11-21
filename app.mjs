@@ -2,6 +2,7 @@ import {resolveSessionEnd,updateSessionEnd,END_MODES,validEndTime,prepareSession
 import {loadPreferences, savePreferences, durationOK, profileFor, selectProfile, AUDIO_CUES, WARNING_CUES, LABEL_MODES, WEEKDAYS, labelModeFor, endScheduleFor, endSettingsForDate, audioFor, soundEnabled, warningCalloutEnabled} from './preferences.mjs';
 import {createMatchSounds} from './native-audio.mjs';
 import {createSubstitutionApp} from './substitutions-ui.mjs';
+import {backgroundAudioEvents} from './background-audio.mjs';
 import {timerCue, timerLeadCue, changeoverCount, lineupFor} from './sounds.mjs';
 import {summarizeSession} from './stats.mjs';
 import {SCHEDULES, TEAM_COUNTS, PALETTE, validColors, applySettings, colorsForTeams, completeColors, GAME_MS, CHANGE_MS, MAX_DURATION_MS, matchup, audit, fresh, settle, toggle, move, restartGame, adjustTime, updateSessionTiming, jumpToBoardGame, jumpToUpcomingGame, upcomingGames, changeTeamRoster, upcomingGame, boardGames, consecutiveColors, rosterColorChoices, endSession} from './engine.mjs';
@@ -94,10 +95,11 @@ function render() {
   const todayDefaults=endSettingsForDate(preferences),todayName=WEEKDAYS[new Date().getDay()].long;
   $('setup-end-note').textContent=todayDefaults.endEnabled?`${todayDefaults.endSchedule.enabled?todayName+' session end':'Session end'}: ${todayDefaults.endTime} · ${{hard:'Hard stop',soft:'Finish last game',full:'Full games only'}[todayDefaults.endMode]}`:todayDefaults.endSchedule.enabled?`${todayName}: Continuous rotation`:'';
   if(!state) return;
+  if(state.running&&!state.finished)sounds.armBackground?.();
   ensureTeamLabels();
   const {teams,game,phase,running,remaining,gameMs,changeMs} = state, changing=phase==='changeover',opening=phase==='countdown';
   const displayed=boardGames(state),main=displayed[0];
-  $('team-summary').textContent = `${teams} TEAMS · ${SCHEDULES[teams].length}-GAME ROTATION`;
+  $('team-summary').textContent = `${SCHEDULES[teams].length}-GAME ROTATION`;
   $('game-number').textContent = `GAME ${main.game}`;
   for(const [i,id] of ['now','next'].entries()) {
     const upcoming=displayed[i],m=upcoming.match;
@@ -113,7 +115,7 @@ function render() {
   $('session-timing').disabled=!!state.finished;
   const planned=state.pendingTeams?.teams ?? teams;
   $('add-team').disabled=planned===5;$('remove-team').disabled=planned===2;
-  $('roster-count').textContent=state.pendingTeams?(teams===planned?`${teams} teams · queued`:`${teams} → ${planned} teams`):`${teams} teams`;
+  $('roster-count').textContent=state.pendingTeams?(teams===planned?`${teams} queued`:`${teams} → ${planned}`):String(teams);
   const roster=state.pendingTeams?.colors || state.colors;
   const rosterNames=Object.entries(roster).map(([team,color])=>identityName(color,team));
   $('roster-help').textContent=`${state.pendingTeams?'Next roster':'Playing'}: ${rosterNames.join(', ')}. Added teams are for this session only.`;
@@ -221,7 +223,7 @@ $('start').onclick=async()=> {
     const audioReady=await ready;preparingStart=false;
     if(state!==original || sounds.generation!==generation || state.finished){render();return;}
     toggle(state,Date.now());persist();render();
-    if(initial && audioReady && state.running && state.phase==='countdown' && soundEnabled(activeAudio(),'countdown'))sounds.sayCount(5);
+    if(initial && audioReady && state.running && state.phase==='countdown' && soundEnabled(activeAudio(),'countdown')){sounds.prime();sounds.sayCount(5);}
     announce(state.finished?'Session complete.':initial?'Five-second countdown.':'Countdown resumed.');return;
   }
   const beginning=!state.running && state.phase==='game' && !state.phaseStarted;
@@ -275,7 +277,7 @@ $('restart-game').onclick=()=>{
   announce(`Game ${state.game} restarted with ${formatTime(state.gameMs)}. Timer paused.`);
   $('start').focus();
 };
-for(const [id,delta] of [['subtract-time',-30000],['add-time',30000]]) $(id).onclick=()=>{
+for(const [id,delta] of [['subtract-time',-10000],['add-time',10000]]) $(id).onclick=()=>{
   sounds.stop();adjustTime(state,delta,Date.now());persist();render();
   announce(`${state.phase==='game'?'Game':'Changeover'} timer: ${formatTime(state.remaining)}. ${state.running?'Running':'Paused'}.`);
 };
@@ -645,7 +647,14 @@ async function acquireWake() {
 }
 $('wake').onchange=async()=>{wantWake=$('wake').checked;preferences.keepAwake=wantWake;persist();if(wantWake)await acquireWake();else {nativeHost?.postMessage({keepAwake:false});await wakeLock?.release();$('wake-status').textContent='';}};
 if(!nativeHost && !('wakeLock' in navigator)) { $('wake').disabled=true; $('wake-status').textContent='Not supported in this browser'; }
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState!=='visible')sounds.stop();if(document.visibilityState==='visible'){tick();if(wantWake&&!wakeLock)acquireWake();}persist();});
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState!=='visible'){
+    if(state?.running&&!state.finished)sounds.scheduleBackground?.(backgroundAudioEvents(state,Date.now()),activeAudio());
+  }else{
+    sounds.cancelBackground?.();tick();if(wantWake&&!wakeLock)acquireWake();
+  }
+  persist();
+});
 window.addEventListener('pagehide',persist);
 restore();if(state){delete state.premiumUnlocked;delete state.accessLimitMs;delete state.accessEndAt;if(state.finishReason==='premium-limit'){delete state.finished;delete state.finishedAt;delete state.finishReason;state.running=false;state.deadline=null;state.remaining=state.phase==='game'?state.gameMs:state.changeMs;}settle(state,Date.now());}persist();render();setInterval(tick,200);setInterval(()=>{if(state?.running)persist();},5000);
 if(nativeHost)$('install-button').hidden=true;

@@ -169,8 +169,11 @@ public final class MainActivity extends Activity {
                     if ("keepAwake".equals(command.optString("action"))) {
                         wantsAwake=command.optBoolean("enabled",false); updateAwake(); return null;
                     }
-                    if (!active && "play".equals(command.optString("action"))) throw new IllegalStateException("App is not visible");
-                    audio.handle(command); return null;
+                    String action=command.optString("action");
+                    if("armSchedule".equals(action)||"schedule".equals(action))BackgroundAudioService.start(MainActivity.this);
+                    audio.handle(command);
+                    if("stop".equals(action))BackgroundAudioService.stop(MainActivity.this);
+                    return null;
                 });
                 main.post(task);
                 Object result;
@@ -249,10 +252,11 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onResume() { super.onResume(); active=true; updateAwake(); applyWindowMode(); if(web!=null)web.onResume(); }
     @Override protected void onPause() {
-        active=false; updateAwake(); audio.stop();
-        if(web!=null)web.onPause(); super.onPause();
+        active=false; updateAwake();
+        main.postDelayed(()->{if(!active&&web!=null)web.onPause();},250);super.onPause();
     }
     @Override protected void onDestroy() {
+        BackgroundAudioService.stop(this);
         audio.shutdown();
         if(web!=null){web.removeJavascriptInterface("TouchlineAndroid");root.removeView(web);web.destroy();web=null;}
         super.onDestroy();

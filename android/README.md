@@ -44,7 +44,9 @@ Touchline is free and all two- through five-team rotations are unlimited. The ap
 
 ## Music and audio ducking
 
-The timer primes `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` 0.5 seconds before predictable cues, then plays the recording at its exact timer threshold. A cue triggered directly by a button uses the same 0.5-second lead-in. Focus is abandoned after the final cue and a 1.1-second gap. This gives important announcements a clear lead-in and keeps music reduced through closely spaced countdown, whistle, and callout clips. Pausing or leaving the foreground cancels queued audio and releases focus. Android 15+ requires Touchline to be visible for these focus requests; there is no background service.
+The timer primes `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` 0.5 seconds before predictable cues, then plays the recording at its exact timer threshold. Directly triggered audio plays immediately instead of adding a late half-second delay. Measured leading room tone is trimmed from the affected countdown and warning recordings so their first audible syllable lands on the clock boundary. Focus is abandoned after the final cue and a 1.1-second gap, keeping music reduced through closely spaced countdown, whistle, and callout clips.
+
+While a rotation timer is active, a media-playback foreground service keeps the native cue schedule alive when Touchline is minimized. Android shows a low-priority “Touchline match timer” notification during that time. Pausing or ending the timer stops the service, cancels queued cues, and releases focus.
 
 Music apps decide how they respond to audio focus. Most music playback can duck; spoken-word apps or calls can pause or deny focus instead. Test with your actual music app and Bluetooth speaker. Touchline does not change the system media volume.
 
@@ -71,4 +73,4 @@ Continue to edit the web source at the repository root. Rebuild Android to inclu
 
 ## Verified build
 
-The development build was installed and launched on a Pixel 10. Offline startup and native audio were checked, and Spotify ducking/restoration was confirmed on the device. The shared automated suite passes 117 tests; Android debug and release assembly complete successfully.
+The development build was installed and launched on a Pixel 10. Offline startup and native audio were checked, and Spotify ducking/restoration was confirmed on the device. The shared automated suite passes 144 tests; Android debug assembly completes successfully.

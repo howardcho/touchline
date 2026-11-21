@@ -160,7 +160,7 @@ export function updateSessionTiming(state, gameMs, changeMs, now) {
 export function restartGame(state) { return move(state, 0, null, false); }
 export function adjustTime(state, delta, now) {
   if(state.finished || state.phase==='countdown')return state;
-  if(delta !== 30000 && delta !== -30000) throw new Error('Time adjustments must be 30 seconds.');
+  if(delta !== 10000 && delta !== -10000) throw new Error('Time adjustments must be 10 seconds.');
   settle(state, now);
   if(state.finished)return state;
   state.remaining = Math.max(1000, Math.min(MAX_DURATION_MS, state.remaining + delta));

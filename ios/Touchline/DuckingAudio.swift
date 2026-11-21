@@ -5,24 +5,38 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
     private static let duckLead: TimeInterval = 0.5
     private struct Clip { let url: URL; let duration: TimeInterval }
     private struct Pending { let group: String; let task: DispatchWorkItem }
+    private struct ScheduledEvent { let prime: DispatchWorkItem; let play: DispatchWorkItem }
     private var clips: [String: Clip] = [:]
     private var players: [UUID: AVAudioPlayer] = [:]
     private var groups: [UUID: String] = [:]
     private var pending: [UUID: Pending] = [:]
+    private var scheduledEvents: [UUID: ScheduledEvent] = [:]
     private var releaseTask: DispatchWorkItem?
     private var sessionActive = false
-    private var primedUntil = Date.distantPast
     private var interruptionObserver: NSObjectProtocol?
     private let speech = AVSpeechSynthesizer()
+    private let keeperEngine = AVAudioEngine()
+    private let keeperNode = AVAudioPlayerNode()
+    private var keeperBuffer: AVAudioPCMBuffer?
+    private var keeperRunning = false
 
     override init() {
         super.init()
         speech.delegate = self
+        if let format = AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1),
+           let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_000) {
+            buffer.frameLength = 8_000
+            keeperBuffer = buffer
+            keeperEngine.attach(keeperNode)
+            keeperEngine.connect(keeperNode, to: keeperEngine.mainMixerNode, format: format)
+            keeperNode.volume = 0
+        }
         interruptionObserver = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] _ in self?.stop() }
     }
 
     func handle(_ command: [String: Any]) throws -> Any? {
         switch command["action"] as? String {
+        case "armSchedule": break
         case "prepare":
             if clips.isEmpty { try loadClips() }
             return clips.mapValues(\.duration)
@@ -33,7 +47,9 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
                   let delay = command["at"] as? Double, delay.isFinite, (0...60).contains(delay),
                   let duration = command["duration"] as? Double, duration.isFinite, duration > 0, duration <= 120,
                   let volume = command["volume"] as? Double, volume.isFinite, (0...1).contains(volume) else { throw AudioError.invalidCommand }
-            try schedule(clip, group: group, delay: delay, duration: min(duration, clip.duration), volume: Float(volume))
+            let offset = (command["offset"] as? Double) ?? 0
+            guard offset.isFinite, offset >= 0, offset < clip.duration else { throw AudioError.invalidCommand }
+            try schedule(clip, group: group, delay: delay, duration: min(duration, clip.duration - offset), offset: offset, volume: Float(volume))
         case "speak":
             guard let text = command["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.count <= 240,
                   let delay = command["at"] as? Double, delay.isFinite, (0...60).contains(delay),
@@ -42,10 +58,75 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
         case "stopGroup":
             guard let group = command["group"] as? String else { throw AudioError.invalidCommand }
             stopGroup(group)
+        case "schedule":
+            guard let events = command["events"] as? [[String: Any]], events.count <= 2500 else { throw AudioError.invalidCommand }
+            try schedulePlan(events)
+        case "cancelSchedule": cancelSchedule()
         case "stop": stop()
         default: throw AudioError.invalidCommand
         }
         return nil
+    }
+
+    private func schedulePlan(_ events: [[String: Any]]) throws {
+        cancelSchedule()
+        if !events.isEmpty { try startKeeper() }
+        for event in events {
+            guard let delay = event["at"] as? Double, delay.isFinite, (0...12*60*60).contains(delay),
+                  let commands = event["commands"] as? [[String: Any]], (1...12).contains(commands.count) else { throw AudioError.invalidCommand }
+            let id = UUID()
+            let prime = DispatchWorkItem { [weak self] in
+                guard let self, self.scheduledEvents[id] != nil else { return }
+                do { try self.prime() } catch { NSLog("Touchline background ducking: %@", error.localizedDescription) }
+            }
+            let play = DispatchWorkItem { [weak self] in
+                guard let self, self.scheduledEvents.removeValue(forKey: id) != nil else { return }
+                for command in commands { do { _ = try self.handle(command) } catch { NSLog("Touchline scheduled audio: %@", error.localizedDescription) } }
+            }
+            scheduledEvents[id] = ScheduledEvent(prime: prime, play: play)
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay - Self.duckLead), execute: prime)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: play)
+        }
+    }
+
+    private func cancelSchedule() {
+        scheduledEvents.values.forEach { $0.prime.cancel(); $0.play.cancel() }
+        scheduledEvents.removeAll()
+        if players.isEmpty, pending.isEmpty, !speech.isSpeaking { stopKeeper(); deactivate() }
+    }
+
+    // A silent, mixable audio graph keeps the cue scheduler alive while iPadOS
+    // backgrounds the web view. It never ducks other audio; activate() changes
+    // the session to transient ducking only for the cue itself.
+    private func startKeeper() throws {
+        guard let buffer = keeperBuffer else { return }
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try session.setActive(true); sessionActive = true
+        if !keeperRunning {
+            keeperNode.scheduleBuffer(buffer, at: nil, options: [.loops])
+            keeperRunning = true
+        }
+        if !keeperEngine.isRunning { keeperEngine.prepare(); try keeperEngine.start() }
+        if !keeperNode.isPlaying { keeperNode.play() }
+    }
+
+    private func stopKeeper() {
+        guard keeperRunning else { return }
+        keeperNode.stop(); keeperEngine.stop(); keeperRunning = false
+    }
+
+    private func restoreKeeperMix() {
+        guard keeperRunning else { return }
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true); sessionActive = true
+            if !keeperEngine.isRunning { keeperEngine.prepare(); try keeperEngine.start() }
+            if !keeperNode.isPlaying, let buffer = keeperBuffer {
+                keeperNode.scheduleBuffer(buffer, at: nil, options: [.loops]); keeperNode.play()
+            }
+        } catch { NSLog("Touchline background audio: %@", error.localizedDescription) }
     }
 
     private func loadClips() throws {
@@ -80,22 +161,20 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
 
     private func prime() throws {
         try activate()
-        primedUntil = Date().addingTimeInterval(1)
         releaseIfIdle()
     }
 
-    private func schedule(_ clip: Clip, group: String, delay: TimeInterval, duration: TimeInterval, volume: Float) throws {
+    private func schedule(_ clip: Clip, group: String, delay: TimeInterval, duration: TimeInterval, offset: TimeInterval, volume: Float) throws {
         // Prepare now to report missing/invalid audio through the bridge before scheduling it.
         let player = try AVAudioPlayer(contentsOf: clip.url)
         player.volume = volume; player.delegate = self
-        let lead = Date() < primedUntil ? 0 : Self.duckLead
         try activate()
         let id = UUID()
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.pending[id] != nil else { return }
             self.pending.removeValue(forKey: id)
             do {
-                player.prepareToPlay()
+                player.prepareToPlay(); player.currentTime = offset
                 self.players[id] = player; self.groups[id] = group
                 guard player.play() else { throw AudioError.playbackFailed }
                 if duration < clip.duration - 0.01 {
@@ -107,11 +186,10 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
             }
         }
         pending[id] = Pending(group: group, task: task)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay + lead, execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
     }
 
     private func scheduleSpeech(_ text: String, delay: TimeInterval, rate: Double) throws {
-        let lead = Date() < primedUntil ? 0 : Self.duckLead
         try activate()
         let id = UUID()
         let task = DispatchWorkItem { [weak self] in
@@ -124,7 +202,7 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
             self.speech.speak(utterance)
         }
         pending[id] = Pending(group: "voice", task: task)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay + lead, execute: task)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
     }
 
     private func enqueue(after delay: TimeInterval, group: String, work: @escaping () -> Void) {
@@ -170,6 +248,10 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
 
     private func deactivate() {
         guard players.isEmpty, pending.isEmpty, !speech.isSpeaking, sessionActive else { return }
+        if keeperRunning {
+            if !scheduledEvents.isEmpty { restoreKeeperMix(); return }
+            stopKeeper()
+        }
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
             sessionActive = false
@@ -178,10 +260,11 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
 
     func stop() {
         releaseTask?.cancel(); releaseTask = nil
-        primedUntil = .distantPast
+        cancelSchedule()
         pending.values.forEach { $0.task.cancel() }; pending.removeAll()
         players.values.forEach { $0.stop() }; players.removeAll(); groups.removeAll()
         speech.stopSpeaking(at: .immediate)
+        stopKeeper()
         deactivate()
     }
 

@@ -10,8 +10,8 @@ import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,6 +35,9 @@ final class DuckingAudio {
         final String group; Runnable start,cutoff; MediaPlayer player; String utteranceId;
         Entry(String group){this.group=group;}
     }
+    private static final class ScheduledEvent {
+        Runnable prime,play;
+    }
     private final Context context;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Consumer<String> onError;
@@ -45,8 +48,8 @@ final class DuckingAudio {
     private volatile boolean speechReady;
     private volatile Map<String,Clip> clips = Collections.emptyMap();
     private final Map<UUID,Entry> entries = new HashMap<>();
+    private final Map<UUID,ScheduledEvent> scheduledEvents = new HashMap<>();
     private boolean focused;
-    private long primedUntil;
     private final Runnable release = this::abandonFocus;
 
     DuckingAudio(Context context,Consumer<String> onError) {
@@ -103,14 +106,15 @@ final class DuckingAudio {
     void handle(JSONObject command) throws Exception {
         String action=command.getString("action");
         switch(action) {
+            case "armSchedule": break;
             case "prime": prime();break;
             case "play":
                 Clip clip=clips.get(command.getString("name"));
                 String group=command.getString("group");
-                double delay=command.getDouble("at"),duration=command.getDouble("duration"),volume=command.getDouble("volume");
-                if(clip==null || !validGroup(group) || !inRange(delay,0,60) || !inRange(duration,0.001,120) || !inRange(volume,0,1))
+                double delay=command.getDouble("at"),duration=command.getDouble("duration"),offset=command.optDouble("offset",0),volume=command.getDouble("volume");
+                if(clip==null || !validGroup(group) || !inRange(delay,0,60) || !inRange(duration,0.001,120) || !inRange(offset,0,clip==null?0:Math.max(0,clip.duration-0.001)) || !inRange(volume,0,1))
                     throw new IllegalArgumentException("Invalid audio command");
-                schedule(clip,group,delay,Math.min(duration,clip.duration),(float)volume);break;
+                schedule(clip,group,delay,Math.min(duration,clip.duration-offset),offset,(float)volume);break;
             case "speak":
                 String text=command.getString("text");double speechDelay=command.getDouble("at"),rate=command.getDouble("rate");
                 if(text.trim().isEmpty()||text.length()>240||!inRange(speechDelay,0,60)||!inRange(rate,0.7,1.3))throw new IllegalArgumentException("Invalid speech command");
@@ -120,6 +124,8 @@ final class DuckingAudio {
                 if(!validGroup(selected))throw new IllegalArgumentException("Invalid audio group");
                 for(UUID id:new ArrayList<>(entries.keySet()))if(entries.get(id).group.equals(selected))remove(id);
                 releaseIfIdle();break;
+            case "schedule": schedulePlan(command.getJSONArray("events"));break;
+            case "cancelSchedule": cancelSchedule();break;
             case "stop": stop();break;
             default: throw new IllegalArgumentException("Unknown audio command");
         }
@@ -128,6 +134,31 @@ final class DuckingAudio {
         return group.equals("voice")||group.equals("whistle")||group.equals("crowd")||group.equals("effect");
     }
     private static boolean inRange(double n,double min,double max){return Double.isFinite(n)&&n>=min&&n<=max;}
+
+    private void schedulePlan(JSONArray events) throws Exception {
+        if(events.length()>2500)throw new IllegalArgumentException("Audio schedule is too large");
+        cancelSchedule();
+        for(int index=0;index<events.length();index++){
+            JSONObject event=events.getJSONObject(index);double delay=event.getDouble("at");JSONArray commands=event.getJSONArray("commands");
+            if(!inRange(delay,0,12*60*60)||commands.length()<1||commands.length()>12)throw new IllegalArgumentException("Invalid scheduled audio event");
+            UUID id=UUID.randomUUID();ScheduledEvent scheduled=new ScheduledEvent();long delayMs=Math.round(delay*1000);
+            scheduled.prime=()->{if(!scheduledEvents.containsKey(id))return;try{prime();}catch(Exception error){onError.accept("Unable to duck other audio for the next cue.");}};
+            scheduled.play=()->{
+                if(scheduledEvents.remove(id)==null)return;
+                for(int commandIndex=0;commandIndex<commands.length();commandIndex++)try{handle(commands.getJSONObject(commandIndex));}
+                catch(Exception error){onError.accept(error.getMessage()==null?"Unable to play a scheduled cue.":error.getMessage());}
+            };
+            scheduledEvents.put(id,scheduled);
+            handler.postDelayed(scheduled.prime,Math.max(0,delayMs-DUCK_LEAD_MS));
+            handler.postDelayed(scheduled.play,delayMs);
+        }
+    }
+    private void cancelSchedule() {
+        for(ScheduledEvent scheduled:new ArrayList<>(scheduledEvents.values())){
+            handler.removeCallbacks(scheduled.prime);handler.removeCallbacks(scheduled.play);
+        }
+        scheduledEvents.clear();
+    }
 
     private void acquireFocus() {
         if(focused)return;
@@ -138,13 +169,11 @@ final class DuckingAudio {
     }
     private void prime() {
         handler.removeCallbacks(release);acquireFocus();
-        primedUntil=SystemClock.uptimeMillis()+1000;
         handler.postDelayed(release,1100);
     }
 
-    private void schedule(Clip clip,String group,double delay,double duration,float volume) {
+    private void schedule(Clip clip,String group,double delay,double duration,double offset,float volume) {
         UUID id=UUID.randomUUID();Entry entry=new Entry(group);
-        long lead=SystemClock.uptimeMillis()<primedUntil?0:DUCK_LEAD_MS;
         handler.removeCallbacks(release);
         acquireFocus();
         entry.start=()->{
@@ -158,7 +187,7 @@ final class DuckingAudio {
                 player.setVolume(volume,volume);
                 player.setOnCompletionListener(ignored->finish(id));
                 player.setOnErrorListener((ignored,what,extra)->{onError.accept("Audio unavailable. Check your device audio output.");finish(id);return true;});
-                player.prepare(); player.start();
+                player.prepare();if(offset>0)player.seekTo((int)Math.round(offset*1000));player.start();
                 // A single recording supplies the short/long referee whistle segments.
                 if(duration<clip.duration-0.01) {
                     entry.cutoff=()->finish(id);handler.postDelayed(entry.cutoff,Math.round(duration*1000));
@@ -167,12 +196,11 @@ final class DuckingAudio {
                 onError.accept(error.getMessage()==null?"Unable to play this audio cue.":error.getMessage());finish(id);
             }
         };
-        entries.put(id,entry);handler.postDelayed(entry.start,Math.round(delay*1000)+lead);
+        entries.put(id,entry);handler.postDelayed(entry.start,Math.round(delay*1000));
     }
     private void scheduleSpeech(String text,double delay,float rate) {
         if(!speechReady)throw new IllegalStateException("Device speech is not ready yet.");
         UUID id=UUID.randomUUID();Entry entry=new Entry("voice");entry.utteranceId=id.toString();
-        long lead=SystemClock.uptimeMillis()<primedUntil?0:DUCK_LEAD_MS;
         handler.removeCallbacks(release);acquireFocus();
         entry.start=()->{
             if(!entries.containsKey(id))return;
@@ -180,7 +208,7 @@ final class DuckingAudio {
             Bundle options=new Bundle();options.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME,1f);
             if(speech.speak(text,TextToSpeech.QUEUE_FLUSH,options,entry.utteranceId)==TextToSpeech.ERROR){onError.accept("Unable to speak the team callout.");finish(id);}
         };
-        entries.put(id,entry);handler.postDelayed(entry.start,Math.round(delay*1000)+lead);
+        entries.put(id,entry);handler.postDelayed(entry.start,Math.round(delay*1000));
     }
     private void finishSpeech(String utteranceId) {
         for(Map.Entry<UUID,Entry> item:new ArrayList<>(entries.entrySet()))if(utteranceId.equals(item.getValue().utteranceId)){finish(item.getKey());return;}
@@ -201,7 +229,7 @@ final class DuckingAudio {
     }
     void stop() {
         handler.removeCallbacks(release);
-        primedUntil=0;
+        cancelSchedule();
         for(UUID id:new ArrayList<>(entries.keySet()))remove(id);
         abandonFocus();
     }

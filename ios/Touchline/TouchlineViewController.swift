@@ -43,7 +43,6 @@ final class TouchlineViewController: UIViewController, WKScriptMessageHandlerWit
                 guard let self else { return }
                 let active = UIApplication.shared.applicationState == .active
                 UIApplication.shared.isIdleTimerDisabled = active && self.wantsAwake
-                if !active { self.audio.stop() }
             })
         }
     }

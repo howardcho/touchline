@@ -1,7 +1,8 @@
-import {MatchSounds,AUDIO_FILES} from './sounds.mjs';
+import {MatchSounds,AUDIO_FILES,AUDIO_START_OFFSETS,SOUND_PLANS,calloutKey} from './sounds.mjs';
+import {soundEnabled,warningCalloutEnabled} from './preferences.mjs';
 // Native hosts own playback and audio focus; the browser stays silent.
 export class NativeMatchSounds extends MatchSounds {
-  constructor(bridge) {super();this.bridge=bridge;}
+  constructor(bridge) {super();this.bridge=bridge;this.backgroundArmed=false;}
   async unlock() {
     try {
       const durations=await this.bridge.postMessage({action:'prepare'});
@@ -22,12 +23,52 @@ export class NativeMatchSounds extends MatchSounds {
   }
   recorded(name,{at=0,duration,volume=1,group='effect'}={}) {
     if(!this.buffers.has(name))return false;
-    return this.send({action:'play',name,at,duration:duration??this.buffers.get(name).duration,volume,group});
+    return this.send({action:'play',name,at,duration:duration??this.buffers.get(name).duration,offset:AUDIO_START_OFFSETS[name]??0,volume,group});
   }
   prime() {return this.send({action:'prime'});}
+  armBackground() {
+    if(this.backgroundArmed)return true;
+    this.backgroundArmed=true;return this.send({action:'armSchedule'});
+  }
+  clip(name,{at=0,duration,volume=1,group='effect'}={}) {
+    const clip=this.buffers.get(name);if(!clip)return null;
+    return {action:'play',name,at,duration:duration??clip.duration,offset:AUDIO_START_OFFSETS[name]??0,volume,group};
+  }
+  pairCommand(pair,role,at=0) {
+    const key=calloutKey(pair,role),clip=key&&this.clip(key,{at,group:'voice'});
+    return clip??(key?{action:'speak',text:`Team ${pair[0]} and team ${pair[1]}, you're ${role==='up'?'up':'on deck'}!`,rate:1,at}:null);
+  }
+  backgroundCommands(event,audio) {
+    const commands=[],stop=group=>commands.push({action:'stopGroup',group});
+    if(event.type==='count'){
+      if(!soundEnabled(audio,'countdown'))return commands;
+      stop('whistle');stop('crowd');stop('voice');const clip=this.clip(`count-${event.count}`,{group:'voice'});if(clip)commands.push(clip);
+    }else if(event.type==='start'){
+      if(!soundEnabled(audio,'start'))return commands;
+      stop('crowd');stop('whistle');stop('voice');
+      for(const part of SOUND_PLANS.start){const clip=this.clip('referee',{at:part.at,duration:part.duration,volume:1,group:'whistle'});if(clip)commands.push(clip);}
+    }else if(event.type==='warning'){
+      const audible=soundEnabled(audio,event.cue),callout=event.teams?.length===2&&warningCalloutEnabled(audio,event.cue);
+      if(audible){stop('voice');const clip=this.clip(event.cue,{group:'voice'});if(clip)commands.push(clip);}
+      if(callout){const command=this.pairCommand(event.teams,'deck',(audible?this.duration(event.cue):0)+0.2);if(command)commands.push(command);}
+    }else if(event.type==='whistle'){
+      const whistle=soundEnabled(audio,'whistle'),crowd=soundEnabled(audio,'crowd'),lineup=event.teams?.length===2&&soundEnabled(audio,'lineup');
+      if(whistle){stop('whistle');for(const part of SOUND_PLANS.whistle){const clip=this.clip('referee',{at:part.at,duration:part.duration,volume:1,group:'whistle'});if(clip)commands.push(clip);}}
+      if(crowd){const clip=this.clip('crowd',{at:whistle?3.35:0,volume:lineup?0.15:0.45,group:'crowd'});if(clip)commands.push(clip);}
+      if(lineup){const command=this.pairCommand(event.teams,'up',whistle?3.55:0);if(command)commands.push(command);}
+    }
+    return commands;
+  }
+  scheduleBackground(events,audio) {
+    if(!Array.isArray(events))return false;
+    const schedule=events.map(event=>({at:event.at/1000,commands:this.backgroundCommands(event,audio)})).filter(event=>event.commands.length);
+    if(!schedule.length)return this.cancelBackground();
+    return this.send({action:'schedule',events:schedule});
+  }
+  cancelBackground() {return this.send({action:'cancelSchedule'});}
   stopGroup(group) {this.send({action:'stopGroup',group});}
   stopSpeech() {this.stopGroup('voice');}
-  stop() {super.stop();this.send({action:'stop'});}
+  stop() {super.stop();this.backgroundArmed=false;this.send({action:'stop'});}
   speak(text,rate=1,delay=0) {
     if(typeof text!=='string'||!text.trim())return false;
     return this.send({action:'speak',text,rate,at:delay});
