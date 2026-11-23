@@ -75,7 +75,15 @@ function normalize(raw, legacy) {
   normalized.endSchedule=endScheduleFor({...raw,endEnabled:normalized.endEnabled,endTime:normalized.endTime});
   return normalized;
 }
-const PROFILE_KEYS = ['gameMs','changeMs','colors','labelMode','sounds','crowd','audioCues','warningCallouts','startCountdown','endEnabled','endTime','endSchedule','endMode','minGameMs'];
+export const SESSION_END_KEYS = Object.freeze(['endEnabled','endTime','endSchedule','endMode','minGameMs']);
+const PROFILE_KEYS = ['gameMs','changeMs','colors','labelMode','sounds','crowd','audioCues','warningCallouts','startCountdown',...SESSION_END_KEYS];
+const endDefaultsFrom = source => structuredClone(Object.fromEntries(SESSION_END_KEYS.map(key=>[key,source[key]])));
+export function shareEndDefaults(preferences, source=preferences) {
+  const shared=endDefaultsFrom(source);
+  Object.assign(preferences,structuredClone(shared));
+  for(const profile of Object.values(preferences.profiles??{}))Object.assign(profile,structuredClone(shared));
+  return preferences;
+}
 export function profileFor(preferences, teams) {
   const source=preferences.profiles?.[teams] ?? preferences;
   return structuredClone(Object.fromEntries(PROFILE_KEYS.map(key=>[key,source[key]])));
@@ -94,10 +102,20 @@ export function loadPreferences(storage) {
     const source=normalize({...preferences,...raw.profiles?.[teams]},legacy);
     return [teams,profileFor(source,teams)];
   }));
+  // Session end rules are shared across team counts. When migrating older
+  // per-count settings, prefer an enabled weekday schedule, then any enabled
+  // end time, so a configured session end is not silently discarded.
+  const selected=preferences.profiles[preferences.setupTeams];
+  const source=(selected.endSchedule?.enabled||selected.endEnabled)?selected
+    : Object.values(preferences.profiles).find(profile=>profile.endSchedule?.enabled)
+      ?? Object.values(preferences.profiles).find(profile=>profile.endEnabled)
+      ?? selected;
+  shareEndDefaults(preferences,source);
   return selectProfile(preferences,preferences.setupTeams);
 }
 export function savePreferences(storage, preferences) {
   // The flat fields are the selected setup profile, never the active session.
   if(preferences.profiles)preferences.profiles[preferences.setupTeams]=profileFor({...preferences,profiles:undefined},preferences.setupTeams);
+  shareEndDefaults(preferences);
   try {storage.setItem(PREF_KEY, JSON.stringify(preferences)); return true;} catch {return false;}
 }

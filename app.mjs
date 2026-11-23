@@ -1,5 +1,5 @@
 import {resolveSessionEnd,updateSessionEnd,END_MODES,validEndTime,prepareSessionGame,sessionBoundary} from './session.mjs';
-import {loadPreferences, savePreferences, durationOK, profileFor, selectProfile, AUDIO_CUES, WARNING_CUES, LABEL_MODES, WEEKDAYS, labelModeFor, endScheduleFor, endSettingsForDate, audioFor, soundEnabled, warningCalloutEnabled} from './preferences.mjs';
+import {loadPreferences, savePreferences, durationOK, profileFor, selectProfile, shareEndDefaults, AUDIO_CUES, WARNING_CUES, LABEL_MODES, WEEKDAYS, labelModeFor, endScheduleFor, endSettingsForDate, audioFor, soundEnabled, warningCalloutEnabled} from './preferences.mjs';
 import {createMatchSounds} from './native-audio.mjs';
 import {createSubstitutionApp} from './substitutions-ui.mjs';
 import {backgroundAudioEvents} from './background-audio.mjs';
@@ -471,13 +471,13 @@ $('defaults-teams').onchange=()=>{
   const next=Number($('defaults-teams').value);
   try {
     if(!$('settings-form').reportValidity())throw new Error('Check the highlighted fields before changing profiles.');
-    readSettingsDraft();settingsTeam=next;fillSettings();sounds.stop();
+    const source=readSettingsDraft();shareEndDefaults({profiles:settingsDrafts},source);settingsTeam=next;fillSettings();sounds.stop();
   } catch(error){$('defaults-teams').value=settingsTeam;$('settings-error').textContent=error.message;}
 };
 $('settings-form').onsubmit=event=>{
   event.preventDefault();if(state)return;
   try {
-    readSettingsDraft();preferences.profiles=structuredClone(settingsDrafts);
+    const source=readSettingsDraft();shareEndDefaults({profiles:settingsDrafts},source);preferences.profiles=structuredClone(settingsDrafts);shareEndDefaults(preferences,source);
     selectProfile(preferences,settingsTeam);
     if(!preferences.sounds)sounds.stop();
     persist();render();$('options-dialog').close();announce('Team-count defaults saved.');
@@ -563,6 +563,7 @@ $('timing-form').onsubmit=event=>{
       Object.assign(saved,{gameMs:state.gameMs,changeMs:state.changeMs,labelMode:state.labelMode,...audio,endMode:$('session-end-mode').value,minGameMs});
       preferences.profiles[teams]=saved;
       if(preferences.setupTeams===teams)Object.assign(preferences,profileFor(preferences,teams));
+      shareEndDefaults(preferences,saved);
     }
     if(!audio.sounds)sounds.stop();
     persist();render();$('timing-dialog').close();announce(saveDefaults?`Session settings updated and saved as the ${state.teams}-team defaults.`:'Session settings updated. Saved defaults unchanged.');

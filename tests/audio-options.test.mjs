@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {AUDIO_CUES,WARNING_CUES,WEEKDAYS,audioFor,endScheduleFor,endSettingsForDate,loadPreferences,savePreferences,PREF_KEY,soundEnabled,warningCalloutEnabled} from '../preferences.mjs';
+import {AUDIO_CUES,WARNING_CUES,WEEKDAYS,audioFor,endScheduleFor,endSettingsForDate,loadPreferences,savePreferences,shareEndDefaults,PREF_KEY,soundEnabled,warningCalloutEnabled} from '../preferences.mjs';
 function memory(initial={}){const data=new Map([[PREF_KEY,JSON.stringify(initial)]]);return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};}
 test('existing settings retain master mute and crowd choice while new cue toggles default on',()=>{
  const prefs=loadPreferences(memory({sounds:false,crowd:true}));
@@ -71,14 +71,24 @@ test('malformed weekday entries recover without changing the valid schedule',()=
  assert.deepEqual(prefs.endSchedule.days[1],{enabled:true,time:'18:45'});
  assert.deepEqual(prefs.endSchedule.days[2],{enabled:false,time:'22:00'});
 });
-test('weekday schedules remain independent for each team-count profile',()=>{
+test('session end schedules are shared across every team-count profile',()=>{
  const storage=memory(),prefs=loadPreferences(storage);
  prefs.profiles[3].endSchedule.enabled=true;
  prefs.profiles[3].endSchedule.days[5]={enabled:true,time:'18:30'};
- prefs.profiles[5].endSchedule.enabled=true;
- prefs.profiles[5].endSchedule.days[5]={enabled:true,time:'21:15'};
+  shareEndDefaults(prefs,prefs.profiles[3]);
  savePreferences(storage,prefs);
  const restored=loadPreferences(storage);
  assert.equal(restored.profiles[3].endSchedule.days[5].time,'18:30');
- assert.equal(restored.profiles[5].endSchedule.days[5].time,'21:15');
+  assert.equal(restored.profiles[5].endSchedule.days[5].time,'18:30');
+  assert.equal(endSettingsForDate(restored,new Date(2026,10,13,12,0).getTime()).endTime,'18:30');
+});
+test('older per-count end settings migrate without dropping an enabled default',()=>{
+ const prefs=loadPreferences(memory({
+  setupTeams:2,endEnabled:false,endTime:'22:00',
+  profiles:{2:{endEnabled:false,endTime:'22:00'},4:{endEnabled:true,endTime:'20:45',endMode:'soft'}}
+ }));
+ for(const profile of Object.values(prefs.profiles)){
+  assert.equal(profile.endEnabled,true);assert.equal(profile.endTime,'20:45');assert.equal(profile.endMode,'soft');
+ }
+ assert.equal(prefs.endEnabled,true);assert.equal(prefs.endTime,'20:45');
 });
