@@ -13,7 +13,7 @@ const sounds = createMatchSounds();
 const nativeHost=globalThis.touchlineNative ?? globalThis.webkit?.messageHandlers?.touchlineHost;
 let preferences;
 try { preferences=loadPreferences(localStorage); } catch { preferences=loadPreferences({getItem:()=>null}); }
-wantWake=preferences.keepAwake;$('wake').checked=wantWake;
+wantWake=preferences.keepAwake;
 const activeAudio=()=>state?.audio??preferences;
 function storageWarning() { $('save-note').textContent='Browser storage is unavailable. Settings will last only while this page stays open.'; }
 function persist() {
@@ -58,7 +58,7 @@ function restore() {
       s.audio=audioFor(s.audio??profileFor(preferences,s.teams));
       s.labelMode=labelModeFor(s);
       s.teamLabels=labelsForColors({...s.colors,...(s.pendingTeams?.colors??{})},s.teamLabels);
-      s.clockView=s.clockView===true;state=s; }
+      s.clockView=true;s.keepAwake=typeof s.keepAwake==='boolean'?s.keepAwake:preferences.keepAwake;wantWake=s.keepAwake;state=s; }
   } catch {}
 }
 function colorName(t) { return matchupName(t); }
@@ -75,13 +75,18 @@ function iconButtonLabel(id,label,mode='',visibleLabel=label) {
   const text=button.querySelector?.('.sr-only, .button-label');if(text)text.textContent=visibleLabel;
   if(mode)button.setAttribute('data-mode',mode);else button.removeAttribute?.('data-mode');
 }
+function renderStartButton(label,running=false) {
+  iconButtonLabel('start',label);
+  $('start').setAttribute('aria-busy',String(preparingStart));
+  $('start').innerHTML=running
+    ? '<svg class="control-icon icon-pause" aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>'
+    : '<svg class="control-icon icon-play" aria-hidden="true" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7V5z"/></svg>';
+}
 function matchHTML(m, colors=state.colors) { return `${teamHTML(m[0],colors)}<span class="versus">vs</span>${teamHTML(m[1],colors)}`; }
 function render() {
-  const clockView=!!state?.clockView;
+  const clockView=!!state;
   nativeHost?.setClockView?.(clockView);
   $('board').className=clockView?'clock-view':'';
-  $('clock-view-toggle').setAttribute('aria-pressed',String(clockView));
-  iconButtonLabel('clock-view-toggle',clockView?'Show full board':'Maximize clock');
   $('defaults-count').textContent=`${preferences.setupTeams}-team defaults`;
   $('setup-time').textContent = formatTime(preferences.gameMs);
   $('setup-changeover').textContent = formatTime(preferences.changeMs);
@@ -128,8 +133,9 @@ function render() {
   $('timer-status').textContent=running?(changing?'SWITCH TEAMS':'IN PLAY'):(remaining===(changing?changeMs:gameMs)?'READY WHEN YOU ARE':'PAUSED');
   if(opening)$('timer-status').textContent=running?`STARTING IN ${Math.ceil(remaining/1000)}`:'COUNTDOWN PAUSED';
   if(changing && running && remaining<=5000) $('timer-status').textContent=`NEXT GAME IN ${Math.ceil(remaining/1000)}`;
-  $('start').innerHTML=`${running?'Ⅱ':'▶'} <span>${running?'Pause':(changing?remaining===changeMs:!state.phaseStarted)?(changing?'Start changeover':'Start game'):'Resume'}</span>`;
-  if(!running && phase==='game' && game===1 && !state.phaseStarted && state.startCountdown && !state.countdownDone)$('start').innerHTML='▶ <span>Start session</span>';
+  let startLabel=running?'Pause':(changing?remaining===changeMs:!state.phaseStarted)?(changing?'Start changeover':'Start game'):'Resume';
+  if(!running && phase==='game' && game===1 && !state.phaseStarted && state.startCountdown && !state.countdownDone)startLabel='Start session';
+  renderStartButton(preparingStart?'Preparing audio':startLabel,running);
   $('timer-help').textContent=opening?'Get ready · First game starts after the countdown':changing?`Game ${game} finished · Game ${main.game} starts after the changeover`:'Timer optional · Or just tap Next game';
   $('progress-fill').style.width=`${Math.max(0,Math.min(100,remaining/(state.phaseMs ?? (changing?changeMs:gameMs))*100))}%`;
   $('previous').disabled=game===1;
@@ -141,19 +147,16 @@ function render() {
   $('session-end-note').textContent=state.finished?(state.finishReason==='insufficient-time'?'Session complete · Not enough time for another game.':'Session complete · End time reached.'):boundary?`Ends ${new Date(boundary.endAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})} · ${{hard:'Hard stop',soft:'Finish last game',full:'Full games only'}[boundary.endMode]}`:'';
   if(state.finished){
     iconButtonLabel('end-session','View session summary','summary','View summary');
-    iconButtonLabel('end-session-clock','View session summary','summary');
-    $('timer-status').textContent='SESSION COMPLETE';$('phase-label').textContent='FINAL WHISTLE';$('start').innerHTML='Session finished';
+    $('timer-status').textContent='SESSION COMPLETE';$('phase-label').textContent='FINAL WHISTLE';renderStartButton('Session finished');
     $('timer-help').textContent='Return to selection to start another session.';
-    for(const id of ['start','next','previous','next-card','upcoming-games','upcoming-games-card','add-time','subtract-time','restart-game','add-team','remove-team'])$(id).disabled=true;
+    for(const id of ['start','next','previous','next-card','upcoming-games','team-count-menu','add-time','subtract-time','restart-game','add-team','remove-team'])$(id).disabled=true;
     $('transition').textContent='';
     $('next-match').textContent='Session complete';$('next-match').setAttribute('aria-label','Session complete');$('next-number').textContent='';
     return;
   }
   iconButtonLabel('end-session','End session','stop');
-  iconButtonLabel('end-session-clock','End session','stop');
-  $('upcoming-games').disabled=false;$('upcoming-games-card').disabled=false;
+  $('upcoming-games').disabled=false;$('team-count-menu').disabled=false;
   $('start').disabled=preparingStart;$('next').disabled=false;$('restart-game').disabled=false;
-  if(preparingStart)$('start').textContent='Preparing audio…';
   const sharedNames=shared.map(color=>identityName(color));
   $('transition').textContent=sharedNames.length?`Back-to-back: ${sharedNames.join(' & ')} ${sharedNames.length===1?'plays':'play'} again next game. Allow the full changeover.`:'';
 }
@@ -207,7 +210,8 @@ for(const b of document.querySelectorAll('[data-teams]')) b.addEventListener('cl
   try{ending=resolveSessionEnd(endDefaults,now,true);elapsedEnd=endDefaults.endEnabled&&!Number.isFinite(ending.endAt);}catch(error){$('setup-error').textContent=error.message;$('setup-settings').focus();return;}
   $('setup-error').textContent='';
   const colors=colorsForTeams(teams,preferences.colors);
-  state={...fresh(teams,colors,preferences.gameMs,preferences.changeMs),...ending,startCountdown:preferences.startCountdown,audio:audioFor(preferences),labelMode:labelModeFor(preferences),teamLabels:labelsForColors(colors)};
+  state={...fresh(teams,colors,preferences.gameMs,preferences.changeMs),...ending,clockView:true,keepAwake:preferences.keepAwake,startCountdown:preferences.startCountdown,audio:audioFor(preferences),labelMode:labelModeFor(preferences),teamLabels:labelsForColors(colors)};
+  wantWake=state.keepAwake;
   persist();render();$('start').focus();
   if(elapsedEnd)announce('The saved end time has passed. This session will run continuously unless you set a new end time in Session settings.');
 });
@@ -254,8 +258,9 @@ function openRosterPicker(action) {
     return `<option value="${color}" ${choices.length===1?'selected':''}>${letters?`Team ${label}`:color}</option>`;
   }).join('');
   $('roster-confirm').textContent=action==='add'?'Add team':'Remove team';
-  $('roster-error').textContent='';$('roster-dialog').showModal();
+  $('roster-error').textContent='';if($('team-count-dialog').open)$('team-count-dialog').close();$('roster-dialog').showModal();
 }
+$('team-count-menu').onclick=()=>{tick();render();if(!$('team-count-dialog').open)$('team-count-dialog').showModal();};
 $('add-team').onclick=()=>openRosterPicker('add');
 $('remove-team').onclick=()=>openRosterPicker('remove');
 $('roster-form').onsubmit=event=>{
@@ -368,10 +373,10 @@ $('settings-form').addEventListener('invalid',event=>{
   const panel=event.target.closest('[role=tabpanel]');
   if(panel)selectSettingsTab(panel.id==='settings-session-panel'?'session':'game');
 },true);
-let settingsDrafts,settingsTeam,settingsEndDay=new Date().getDay();
+let settingsDrafts,settingsTeam,settingsKeepAwake,settingsEndDay=new Date().getDay();
 function openSettings() {
   if(state)return;
-  settingsDrafts=structuredClone(preferences.profiles);settingsTeam=preferences.setupTeams;settingsEndDay=new Date().getDay();
+  settingsDrafts=structuredClone(preferences.profiles);settingsTeam=preferences.setupTeams;settingsKeepAwake=preferences.keepAwake;settingsEndDay=new Date().getDay();
   $('defaults-teams').value=settingsTeam;
   selectSettingsTab('game');fillSettings();$('options-dialog').showModal();
 }
@@ -387,6 +392,7 @@ function fillSettings() {
   $('sounds-enabled').checked=source.sounds;
   $('crowd-enabled').checked=source.crowd;
   $('start-countdown-enabled').checked=source.startCountdown;
+  $('keep-awake-enabled').checked=settingsKeepAwake;
   $('end-mode').value=source.endMode;fillEndSettings(source);
   $('min-game-minutes').value=Math.floor(source.minGameMs/60000);$('min-game-seconds').value=source.minGameMs/1000%60;
   syncEndFields();
@@ -443,6 +449,7 @@ for(const button of document.querySelectorAll('[data-end-day]'))button.onclick=(
 };
 $('setup-settings').onclick=openSettings;
 function readSettingsDraft() {
+  settingsKeepAwake=$('keep-awake-enabled').checked;
   const colors = Object.fromEntries('ABCDE'.split('').map(t=>[t,document.querySelector(`[name="color-${t}"]`).value]));
   const gameMs = (Number($('game-minutes').value)*60+Number($('game-seconds').value))*1000;
   const changeMs=(Number($('change-minutes').value)*60+Number($('change-seconds').value))*1000;
@@ -477,7 +484,7 @@ $('defaults-teams').onchange=()=>{
 $('settings-form').onsubmit=event=>{
   event.preventDefault();if(state)return;
   try {
-    const source=readSettingsDraft();shareEndDefaults({profiles:settingsDrafts},source);preferences.profiles=structuredClone(settingsDrafts);shareEndDefaults(preferences,source);
+    const source=readSettingsDraft();shareEndDefaults({profiles:settingsDrafts},source);preferences.profiles=structuredClone(settingsDrafts);shareEndDefaults(preferences,source);preferences.keepAwake=settingsKeepAwake;wantWake=preferences.keepAwake;
     selectProfile(preferences,settingsTeam);
     if(!preferences.sounds)sounds.stop();
     persist();render();$('options-dialog').close();announce('Team-count defaults saved.');
@@ -527,6 +534,7 @@ $('session-timing').onclick=()=>{
   const minimum=state.minGameMs??Math.min(120000,state.gameMs);
   $('session-min-game-minutes').value=Math.floor(minimum/60000);$('session-min-game-seconds').value=minimum/1000%60;
   $('session-label-mode').value=labelModeFor(state);
+  $('session-keep-awake').checked=state.keepAwake!==false;
   fillLiveAudio();syncSessionEndFields();selectLiveSettingsTab('session');
   $('session-save-defaults').checked=false;$('session-save-defaults-label').textContent=`Save as the ${state.teams}-team defaults`;
   $('timing-error').textContent='';$('timing-dialog').showModal();
@@ -549,7 +557,7 @@ $('timing-form').onsubmit=event=>{
     const draft=structuredClone(state);
     updateSessionTiming(draft,gameMs,duration('session-change'),now);
     updateSessionEnd(draft,{endEnabled:$('session-end-enabled').checked,endTime:$('session-end-time').value,endMode:$('session-end-mode').value,minGameMs},now);
-    const audio=readLiveAudio();draft.audio=audio;draft.labelMode=LABEL_MODES.includes($('session-label-mode').value)?$('session-label-mode').value:'colors';
+    const audio=readLiveAudio();draft.audio=audio;draft.labelMode=LABEL_MODES.includes($('session-label-mode').value)?$('session-label-mode').value:'colors';draft.keepAwake=$('session-keep-awake').checked;
     Object.assign(state,draft);
     ensureTeamLabels();
     const saveDefaults=$('session-save-defaults').checked;
@@ -560,11 +568,12 @@ $('timing-form').onsubmit=event=>{
         saved.endSchedule=endScheduleFor(saved);
         saved.endSchedule.days[new Date(now).getDay()]={enabled:endEnabled,time:endTime};
       } else {saved.endEnabled=endEnabled;saved.endTime=endTime;}
-      Object.assign(saved,{gameMs:state.gameMs,changeMs:state.changeMs,labelMode:state.labelMode,...audio,endMode:$('session-end-mode').value,minGameMs});
+      Object.assign(saved,{gameMs:state.gameMs,changeMs:state.changeMs,labelMode:state.labelMode,...audio,endMode:$('session-end-mode').value,minGameMs});preferences.keepAwake=state.keepAwake;
       preferences.profiles[teams]=saved;
       if(preferences.setupTeams===teams)Object.assign(preferences,profileFor(preferences,teams));
       shareEndDefaults(preferences,saved);
     }
+    wantWake=state.keepAwake;if(wantWake)acquireWake();else releaseWake();
     if(!audio.sounds)sounds.stop();
     persist();render();$('timing-dialog').close();announce(saveDefaults?`Session settings updated and saved as the ${state.teams}-team defaults.`:'Session settings updated. Saved defaults unchanged.');
   }catch(error){$('timing-error').textContent=error.message;}
@@ -587,16 +596,11 @@ function openUpcomingGames(){
   $('upcoming-games-list').replaceChildren(...rows);
   if(!$('upcoming-dialog').open)$('upcoming-dialog').showModal();
 }
-$('upcoming-games').onclick=openUpcomingGames;$('upcoming-games-card').onclick=openUpcomingGames;
+$('upcoming-games').onclick=openUpcomingGames;
 $('upcoming-games-list').onclick=event=>{
   const button=event.target.closest('.upcoming-game');if(!button)return;
   $('upcoming-dialog').close();selectGame(1,null,Number(button.dataset.offset));
 };
-function toggleClockView() {
-  if(!state)return;
-  state.clockView=!state.clockView;persist();render();$('clock-view-toggle').focus();
-}
-$('clock-view-toggle').onclick=toggleClockView;
 function summaryTime(ms) {
   const seconds=Math.max(0,Math.round(ms/1000)),hours=Math.floor(seconds/3600),minutes=Math.floor(seconds%3600/60),rest=seconds%60;
   return hours?`${hours}h ${minutes}m ${rest}s`:minutes?`${minutes}m ${rest}s`:`${rest}s`;
@@ -622,15 +626,12 @@ function openSessionSummary() {
   if(!$('session-summary-dialog').open)$('session-summary-dialog').showModal();
 }
 const requestSessionEnd=()=>state.finished?openSessionSummary():$('end-session-dialog').showModal();
-$('end-session').onclick=requestSessionEnd;$('end-session-clock').onclick=requestSessionEnd;
+$('end-session').onclick=requestSessionEnd;
 $('cancel-end-session').onclick=()=>$('end-session-dialog').close();
 $('confirm-end-session').onclick=()=>{sounds.stop();endSession(state,Date.now());persist();render();$('end-session-dialog').close();openSessionSummary();announce('Session complete.');};
 $('summary-back-to-selection').onclick=()=>{$('session-summary-dialog').close();backToSelection();};
-document.addEventListener('keydown',event=>{
-  if(event.key==='Escape' && state?.clockView && !document.querySelector('dialog[open]')){event.preventDefault();toggleClockView();}
-});
-$('restart').onclick=()=>{sounds.stop();state={...fresh(state.teams, state.colors, state.gameMs, state.changeMs),sessionRoster:!!state.sessionRoster,clockView:!!state.clockView,startCountdown:state.startCountdown,audio:audioFor(state.audio??preferences),labelMode:state.labelMode,teamLabels:{...state.teamLabels},...(Number.isFinite(state.endAt)?{endAt:state.endAt,endMode:state.endMode,minGameMs:state.minGameMs}:{})};persist();render();$('options-dialog').close();$('timing-dialog').close();$('start').focus();announce('Rotation restarted at game 1. Timer paused.');};
-function backToSelection(){sounds.stop();state=null;persist();render();$('options-dialog').close();$('timing-dialog').close();$('setup-settings').focus();}
+$('restart').onclick=()=>{sounds.stop();state={...fresh(state.teams, state.colors, state.gameMs, state.changeMs),sessionRoster:!!state.sessionRoster,clockView:true,keepAwake:state.keepAwake!==false,startCountdown:state.startCountdown,audio:audioFor(state.audio??preferences),labelMode:state.labelMode,teamLabels:{...state.teamLabels},...(Number.isFinite(state.endAt)?{endAt:state.endAt,endMode:state.endMode,minGameMs:state.minGameMs}:{})};wantWake=state.keepAwake;persist();render();$('options-dialog').close();$('timing-dialog').close();$('start').focus();announce('Rotation restarted at game 1. Timer paused.');};
+function backToSelection(){sounds.stop();state=null;wantWake=preferences.keepAwake;releaseWake();persist();render();$('options-dialog').close();$('timing-dialog').close();if($('team-count-dialog').open)$('team-count-dialog').close();$('setup-settings').focus();}
 $('back-to-selection').onclick=backToSelection;
 $('home-link').onclick=event=>{event.preventDefault();backToSelection();};
 $('schedule-button').onclick=()=>{
@@ -677,12 +678,13 @@ $('timing-dialog').addEventListener('close',()=>sounds.stop());
 $('install-button').onclick=()=> $('install-dialog').showModal();
 async function acquireWake() {
   if(!wantWake || document.visibilityState!=='visible') return;
-  if(nativeHost){nativeHost.postMessage({keepAwake:true});$('wake-status').textContent='Active';return;}
-  try {wakeLock=await navigator.wakeLock.request('screen');$('wake-status').textContent='Active';wakeLock.addEventListener('release',()=>{$('wake-status').textContent=wantWake?'Suspended':'';wakeLock=null;});}
-  catch { $('wake-status').textContent='Unavailable — check display settings'; }
+  if(nativeHost){nativeHost.postMessage({keepAwake:true});setWakeStatus('Active');return;}
+  try {wakeLock=await navigator.wakeLock.request('screen');setWakeStatus('Active');wakeLock.addEventListener('release',()=>{setWakeStatus(wantWake?'Suspended':'');wakeLock=null;});}
+  catch { setWakeStatus('Unavailable — check display settings'); }
 }
-$('wake').onchange=async()=>{wantWake=$('wake').checked;preferences.keepAwake=wantWake;persist();if(wantWake)await acquireWake();else {nativeHost?.postMessage({keepAwake:false});await wakeLock?.release();$('wake-status').textContent='';}};
-if(!nativeHost && !('wakeLock' in navigator)) { $('wake').disabled=true; $('wake-status').textContent='Not supported in this browser'; }
+function setWakeStatus(message){$('session-wake-status').textContent=message;$('wake-support-note').textContent=message==='Not supported in this browser'?message:'';}
+async function releaseWake(){nativeHost?.postMessage({keepAwake:false});try{await wakeLock?.release();}catch{}wakeLock=null;setWakeStatus('');}
+if(!nativeHost && !('wakeLock' in navigator)) { $('keep-awake-enabled').disabled=true;$('session-keep-awake').disabled=true;setWakeStatus('Not supported in this browser'); }
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState!=='visible'){
     if(state?.running&&!state.finished)sounds.scheduleBackground?.(backgroundAudioEvents(state,Date.now()),activeAudio());

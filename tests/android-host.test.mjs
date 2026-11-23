@@ -54,10 +54,12 @@ test('Android offline bundle boots the shared UI and ships the exact audio catal
  vm.runInContext(bundledJs,context);
  assert.equal(element('setup').hidden,false);assert.equal(element('install-button').hidden,true);
  assert.deepEqual(commands.filter(c=>c.action==='fullscreen'),[{action:'fullscreen',enabled:false}]);
- assert.equal(element('setup-time').textContent,'04:00');assert.equal(element('wake').disabled,undefined);
+ assert.equal(element('setup-time').textContent,'04:00');assert.equal(element('keep-awake-enabled').disabled,undefined);
  assert.equal(JSON.parse(stored.get('touchline-preferences-v1')).profiles[5].gameMs,240000);
  const html=readFileSync(new URL('index.html',root),'utf8');
  assert.ok(html.indexOf('android-host.js')<html.indexOf('touchline.js'));
+ assert.match(html,/id="team-count-menu"/);assert.match(html,/id="session-keep-awake"/);
+ assert.doesNotMatch(html,/id="clock-view-toggle"|id="upcoming-games-card"|id="end-session-clock"|All upcoming games/);
  assert.ok(!html.includes('type="module"'));
  assert.doesNotMatch(html,/premium|purchase|paywall|billing/i);
  assert.doesNotMatch(bundledJs,/purchasePremium|restorePremium|requiresPremium|configureSessionAccess/);

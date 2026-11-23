@@ -392,3 +392,81 @@ body:has(#board.clock-view:not([hidden]))>header,body:has(#board.clock-view:not(
 #board:not(.clock-view) .roster-bar{margin-bottom:8px}
 @media(max-width:780px) and (min-width:601px){#board:not(.clock-view) .game-layout{grid-template-columns:minmax(0,1.38fr) minmax(220px,.62fr)}}
 @media(min-width:650px) and (max-height:500px){#board:not(.clock-view) .roster-bar{display:none}}
+
+/* Every rotation session uses the focused match-clock layout. */
+body:has(#board.clock-view:not([hidden])){overflow:hidden;padding:0}
+#board.clock-view{position:fixed;inset:0;z-index:20;display:grid;grid-template-rows:48px minmax(0,1fr);gap:8px;overflow:hidden;padding:var(--safe-top) max(18px,var(--safe-right)) max(12px,var(--safe-bottom)) max(18px,var(--safe-left));background:var(--green);color:#f8f9ee}
+.clock-view>.board-top{display:flex;margin:0;min-height:48px;gap:12px;align-items:center;justify-content:space-between}
+.clock-view>.board-top::before{content:none}
+.clock-view .board-top>.clock-heading:first-child{display:flex;align-items:center;min-width:0;color:var(--lime);font-size:clamp(10px,1.5vw,13px);font-weight:850;letter-spacing:2px;white-space:nowrap}
+.clock-view .clock-heading .live-dot{margin-right:10px}
+.clock-view .board-actions{display:flex;max-width:none;gap:6px;flex-wrap:nowrap}
+.clock-view .board-actions>:not(#clock-view-toggle):not(#session-timing):not(#end-session-clock):not(#upcoming-games){display:inline-grid}
+.clock-view .board-actions .icon-button,.clock-view .board-actions #session-timing,.clock-view .board-actions #upcoming-games{display:inline-grid;width:48px;min-width:48px;height:48px;min-height:48px;padding:0;color:#f8f9ee;border-color:#698571}
+.clock-view .board-actions .icon-button:hover{background:#2a5140}
+.clock-view .game-layout{min-height:0;display:grid;grid-template-columns:clamp(120px,16vw,190px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:clamp(10px,1.7vw,20px)}
+.clock-view .queue{grid-column:1;grid-row:1;display:grid;grid-template-columns:1fr;grid-template-rows:1fr;min-height:0;gap:0}
+.clock-view .queue-card{min-height:0;padding:14px;display:flex;flex-direction:column;justify-content:center;gap:12px;background:#264b3c;color:#f8f9ee;border:1px solid #526e5b;border-radius:16px}
+.clock-view .queue-card .matchup{flex-direction:column;justify-content:center;padding:0;gap:7px}
+.clock-view .queue-card .team-letter{flex-direction:row;font-size:clamp(13px,1.6vw,20px);gap:5px}
+.clock-view .queue-card .team-flag{width:28px;height:22px}
+.clock-view .now-card{grid-column:2;grid-row:1;min-height:0;padding:0;border-radius:0;display:grid;grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) 58px;gap:7px;overflow:visible}
+.clock-view .now-card>.card-top{grid-column:1;grid-row:1;gap:14px;min-height:28px}
+.clock-view .current-game-clock{grid-column:1;grid-row:2;min-height:0;display:grid;grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr) 4px;gap:3px;align-items:center;text-align:center}
+.clock-view .current-game-clock>.matchup{grid-column:1;grid-row:1;align-self:center;flex-direction:row;justify-content:center;min-height:0;margin:0;padding:0;border:0;gap:12px}
+.clock-view .timer-section{display:contents}
+.clock-view .timer-top{display:none}
+.clock-view #timer{grid-column:1;grid-row:2;order:initial;align-self:center;width:100%;max-width:100%;overflow:hidden;font-size:clamp(92px,min(27vw,50dvh),380px);line-height:.88;letter-spacing:-.055em;white-space:nowrap;text-align:center;font-weight:650}
+.clock-view .progress{grid-column:1;grid-row:3;order:initial;margin:0;height:4px}
+.clock-view .now-card .team-letter{flex-direction:row;font-size:clamp(17px,2.2vw,31px);gap:7px}
+.clock-view .now-card .team-flag{width:42px;height:32px}
+.clock-view .flag-pole{display:none}
+.clock-view .playback-controls{grid-column:1;grid-row:3;display:grid;grid-template-columns:repeat(5,minmax(48px,72px));justify-content:center;align-items:center;gap:clamp(7px,1.2vw,14px);height:58px}
+.clock-view .playback-controls>#start{grid-column:auto;grid-row:auto;justify-self:stretch;width:100%;min-height:48px;padding:0;font-size:inherit}
+.clock-control{display:inline-grid;place-items:center;width:100%;height:52px;min-width:48px;min-height:48px;padding:0;border:1px solid #698571;border-radius:13px;background:#254b3c;color:#f8f9ee}
+.clock-control:hover{background:#315c47}.clock-control:disabled{opacity:.3}.clock-control.play-control{height:58px;background:var(--lime);border-color:var(--lime);color:var(--green)}.clock-control.play-control:hover{background:#eaffab}.clock-control.end-session{color:#ffd6cd;border-color:#b77a6d}
+.clock-control .control-icon{width:25px;height:25px}.clock-control.play-control .control-icon{width:30px;height:30px}.icon-pause{fill:currentColor;stroke:none}
+.clock-view .timer-help{display:none}
+.session-tools{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}.session-tools .quiet{min-width:0}.danger-outline{color:#8a382c;border-color:#b77a6d}
+.team-count-controls{display:grid;grid-template-columns:64px minmax(80px,1fr) 64px;align-items:center;gap:10px;margin:20px 0}.team-count-controls strong{text-align:center;font-size:32px}.team-count-controls .quiet{font-size:28px;padding:0}.team-change-notice{display:grid;gap:6px}.team-change-notice span{font-size:13px;line-height:1.5;color:#5c6f5c}
+#wake-support-note,#session-wake-status{font-size:10px;color:#6d7766}
+
+@media(max-width:540px){
+ #board.clock-view{grid-template-rows:44px minmax(0,1fr);gap:5px;padding-left:max(10px,var(--safe-left));padding-right:max(10px,var(--safe-right));padding-bottom:max(8px,var(--safe-bottom))}
+ .clock-view .board-top>.clock-heading{font-size:9px;letter-spacing:1px}.clock-view .clock-heading .live-dot{margin-right:6px}
+ .clock-view .board-actions{gap:4px}.clock-view .board-actions .icon-button,.clock-view .board-actions #session-timing,.clock-view .board-actions #upcoming-games{width:42px;min-width:42px;height:42px;min-height:42px}
+ .clock-view .game-layout{grid-template-columns:1fr 1fr;grid-template-rows:auto auto 96px minmax(0,1fr) 4px 54px;gap:4px 7px}
+ .clock-view .now-card,.clock-view .current-game-clock{display:contents}
+ .clock-view .now-card>.card-top{grid-column:1/-1;grid-row:1;min-height:24px}
+ .clock-view .current-game-clock>.matchup{grid-column:1/-1;grid-row:2;gap:6px}
+ .clock-view .queue{grid-column:1/-1;grid-row:3;grid-template-columns:1fr;grid-template-rows:1fr}
+ .clock-view .queue-card{padding:8px 12px;gap:4px}.clock-view .queue-card .matchup{flex-direction:row;gap:7px}.clock-view .queue-card .team-letter{font-size:12px}.clock-view .queue-card .team-flag{width:23px;height:18px}
+ .clock-view #timer{grid-column:1/-1;grid-row:4;font-size:clamp(94px,34vw,176px);line-height:.9}
+ .clock-view .progress{grid-column:1/-1;grid-row:5}
+ .clock-view .playback-controls{grid-column:1/-1;grid-row:6;grid-template-columns:repeat(5,minmax(44px,1fr));gap:6px;height:54px}
+ .clock-control{height:48px}.clock-control.play-control{height:54px}
+ .clock-view .now-card .team-letter{font-size:14px;flex-direction:row}.clock-view .now-card .team-flag{width:30px;height:23px}
+}
+
+@media(max-height:500px) and (min-width:541px){
+ #board.clock-view{grid-template-rows:42px minmax(0,1fr);padding-top:var(--safe-top);padding-bottom:max(6px,var(--safe-bottom));gap:3px}
+ .clock-view .board-actions .icon-button,.clock-view .board-actions #session-timing,.clock-view .board-actions #upcoming-games{width:42px;min-width:42px;height:42px;min-height:42px}
+ .clock-view .game-layout{grid-template-columns:clamp(130px,17vw,200px) minmax(0,1fr);gap:10px}
+ .clock-view .now-card{grid-template-rows:24px minmax(0,1fr) 46px;gap:2px}
+ .clock-view .queue-card{padding:8px 10px}.clock-view .queue-card .matchup{gap:4px}.clock-view .queue-card .team-letter{font-size:13px}
+ .clock-view #timer{font-size:min(34vw,58dvh);line-height:.84}
+ .clock-view .current-game-clock>.matchup{gap:8px}.clock-view .now-card .team-letter{font-size:clamp(15px,2vw,24px)}.clock-view .now-card .team-flag{width:34px;height:26px}
+ .clock-view .playback-controls{height:46px;grid-template-columns:repeat(5,minmax(44px,64px));gap:8px}.clock-control,.clock-control.play-control{height:44px;min-height:44px}
+}
+
+@media(orientation:portrait){
+ .clock-view .game-layout{grid-template-columns:1fr 1fr;grid-template-rows:auto auto clamp(88px,12dvh,126px) minmax(0,1fr) 4px 58px;gap:5px 10px}
+ .clock-view .now-card,.clock-view .current-game-clock{display:contents}
+ .clock-view .now-card>.card-top{grid-column:1/-1;grid-row:1}
+ .clock-view .current-game-clock>.matchup{grid-column:1/-1;grid-row:2;gap:10px}
+ .clock-view .queue{grid-column:1/-1;grid-row:3;grid-template-columns:1fr;grid-template-rows:1fr}
+ .clock-view .queue-card{padding:10px 16px;gap:6px}.clock-view .queue-card .matchup{flex-direction:row;gap:10px}.clock-view .queue-card .team-letter{font-size:clamp(12px,2.2vw,17px)}
+ .clock-view #timer{grid-column:1/-1;grid-row:4;font-size:min(32vw,26dvh);line-height:.9}
+ .clock-view .progress{grid-column:1/-1;grid-row:5}
+ .clock-view .playback-controls{grid-column:1/-1;grid-row:6;grid-template-columns:repeat(5,minmax(48px,72px));height:58px}
+}
