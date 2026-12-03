@@ -11,6 +11,7 @@ final class TouchlineViewController: UIViewController, WKScriptMessageHandlerWit
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        audio.preload()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(WKUserScript(source: """
@@ -51,6 +52,10 @@ final class TouchlineViewController: UIViewController, WKScriptMessageHandlerWit
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, isBundledURL(message.frameInfo.request.url),
               let command = message.body as? [String: Any] else { replyHandler(nil, "Invalid audio request"); return }
+        if command["action"] as? String == "prepare" {
+            audio.preload { replyHandler($0, nil) }
+            return
+        }
         do { replyHandler(try audio.handle(command), nil) }
         catch { replyHandler(nil, error.localizedDescription) }
     }

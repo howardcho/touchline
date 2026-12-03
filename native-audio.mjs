@@ -1,9 +1,16 @@
-import {MatchSounds,AUDIO_FILES,AUDIO_START_OFFSETS,SOUND_PLANS,calloutKey} from './sounds.mjs';
+import {MatchSounds,AUDIO_FILES,AUDIO_START_OFFSETS,SOUND_PLANS,calloutKey,BREAK_WHISTLE_COUNT_DELAY} from './sounds.mjs';
 import {soundEnabled,warningCalloutEnabled} from './preferences.mjs';
 // Native hosts own playback and audio focus; the browser stays silent.
 export class NativeMatchSounds extends MatchSounds {
   constructor(bridge) {super();this.bridge=bridge;this.backgroundArmed=false;}
   async unlock() {
+    if(this.buffers.size)return true;
+    this.loadPromise??=this.prepare();
+    const ready=await this.loadPromise;
+    if(!ready)this.loadPromise=null;
+    return ready;
+  }
+  async prepare() {
     try {
       const durations=await this.bridge.postMessage({action:'prepare'});
       this.buffers=new Map(Object.entries(durations).map(([key,duration])=>[key,{duration}]));
@@ -40,22 +47,36 @@ export class NativeMatchSounds extends MatchSounds {
   }
   backgroundCommands(event,audio) {
     const commands=[],stop=group=>commands.push({action:'stopGroup',group});
+    const whistlePlan=(name,group='whistle')=>{
+      if(group==='break-whistle')stop('whistle');
+      stop(group);
+      for(const {at,duration} of SOUND_PLANS[name]){
+        const clip=this.clip('referee',{at,duration,group});if(clip)commands.push(clip);
+      }
+    };
     if(event.type==='count'){
       if(!soundEnabled(audio,'countdown'))return commands;
-      stop('whistle');stop('crowd');stop('voice');const clip=this.clip(`count-${event.count}`,{group:'voice'});if(clip)commands.push(clip);
+      stop('whistle');stop('crowd');stop('voice');
+      const withWhistle=event.withBreakWhistle&&soundEnabled(audio,'break-whistle');
+      const clip=this.clip(`count-${event.count}`,{at:withWhistle?BREAK_WHISTLE_COUNT_DELAY:0,group:'voice'});
+      if(clip)commands.push(clip);
     }else if(event.type==='start'){
       if(!soundEnabled(audio,'start'))return commands;
-      stop('crowd');stop('whistle');stop('voice');
-      for(const part of SOUND_PLANS.start){const clip=this.clip('referee',{at:part.at,duration:part.duration,volume:1,group:'whistle'});if(clip)commands.push(clip);}
+      stop('crowd');stop('voice');stop('break-whistle');whistlePlan('start');
+    }else if(event.type==='break-whistle'){
+      if(soundEnabled(audio,'break-whistle'))whistlePlan('break-whistle','break-whistle');
     }else if(event.type==='warning'){
       const audible=soundEnabled(audio,event.cue),callout=event.teams?.length===2&&warningCalloutEnabled(audio,event.cue);
       if(audible){stop('voice');const clip=this.clip(event.cue,{group:'voice'});if(clip)commands.push(clip);}
       if(callout){const command=this.pairCommand(event.teams,'deck',(audible?this.duration(event.cue):0)+0.2);if(command)commands.push(command);}
     }else if(event.type==='whistle'){
       const whistle=soundEnabled(audio,'whistle'),crowd=soundEnabled(audio,'crowd'),lineup=event.teams?.length===2&&soundEnabled(audio,'lineup');
-      if(whistle){stop('whistle');for(const part of SOUND_PLANS.whistle){const clip=this.clip('referee',{at:part.at,duration:part.duration,volume:1,group:'whistle'});if(clip)commands.push(clip);}}
-      if(crowd){const clip=this.clip('crowd',{at:whistle?3.35:0,volume:lineup?0.15:0.45,group:'crowd'});if(clip)commands.push(clip);}
-      if(lineup){const command=this.pairCommand(event.teams,'up',whistle?3.55:0);if(command)commands.push(command);}
+      const chirp=event.shortWhistle&&soundEnabled(audio,'break-whistle');
+      if(chirp)whistlePlan('break-whistle','break-whistle');
+      else if(whistle)whistlePlan('whistle');
+      const afterWhistle=whistle?3.35:chirp?BREAK_WHISTLE_COUNT_DELAY:0;
+      if(crowd){const clip=this.clip('crowd',{at:afterWhistle,volume:lineup?0.15:0.45,group:'crowd'});if(clip)commands.push(clip);}
+      if(lineup){const command=this.pairCommand(event.teams,'up',whistle?3.55:chirp?BREAK_WHISTLE_COUNT_DELAY+0.2:0);if(command)commands.push(command);}
     }
     return commands;
   }

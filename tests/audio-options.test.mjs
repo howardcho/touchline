@@ -4,7 +4,7 @@ import {AUDIO_CUES,WARNING_CUES,WEEKDAYS,audioFor,endScheduleFor,endSettingsForD
 function memory(initial={}){const data=new Map([[PREF_KEY,JSON.stringify(initial)]]);return {getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v)};}
 test('existing settings retain master mute and crowd choice while new cue toggles default on',()=>{
  const prefs=loadPreferences(memory({sounds:false,crowd:true}));
- assert.deepEqual(prefs.audioCues,{start:true,minute:true,thirty:true,ten:true,whistle:true,countdown:true,lineup:true});
+ assert.deepEqual(prefs.audioCues,{start:true,minute:true,thirty:true,ten:true,whistle:true,'break-whistle':true,countdown:true,lineup:true});
  for(const cue of [...AUDIO_CUES,'crowd'])assert.equal(soundEnabled(prefs,cue),false);
  prefs.sounds=true;assert.equal(soundEnabled(prefs,'crowd'),true);
 });
@@ -20,7 +20,7 @@ test('each cue can be independently muted and the choices survive reopening',()=
 });
 test('invalid cue preferences recover safely and unknown sounds are disabled',()=>{
  const prefs=loadPreferences(memory({audioCues:{start:false,minute:'false',whistle:null,countdown:0}}));
- assert.deepEqual(prefs.audioCues,{start:false,minute:true,thirty:true,ten:true,whistle:true,countdown:true,lineup:true});
+ assert.deepEqual(prefs.audioCues,{start:false,minute:true,thirty:true,ten:true,whistle:true,'break-whistle':true,countdown:true,lineup:true});
  assert.equal(soundEnabled(prefs,'unknown'),false);assert.equal(soundEnabled(prefs,'crowd'),true);
 });
 
@@ -91,4 +91,18 @@ test('older per-count end settings migrate without dropping an enabled default',
   assert.equal(profile.endEnabled,true);assert.equal(profile.endTime,'20:45');assert.equal(profile.endMode,'soft');
  }
  assert.equal(prefs.endEnabled,true);assert.equal(prefs.endTime,'20:45');
+});
+
+test('break whistle timing and mute survive independently for each team count',()=>{
+ const storage=memory({audioCues:{whistle:false}}),prefs=loadPreferences(storage);
+ assert.equal(prefs.audioCues['break-whistle'],false);
+ assert.equal(prefs.breakWhistleSeconds,10);
+ prefs.audioCues['break-whistle']=true;prefs.breakWhistleSeconds=15;
+ savePreferences(storage,prefs);
+ const saved=loadPreferences(storage);
+ assert.equal(soundEnabled(saved,'whistle'),false);
+ assert.equal(soundEnabled(saved,'break-whistle'),true);
+ assert.equal(saved.breakWhistleSeconds,15);
+ assert.equal(saved.profiles[3].breakWhistleSeconds,10);
+ assert.equal(audioFor({breakWhistleSeconds:0}).breakWhistleSeconds,10);
 });

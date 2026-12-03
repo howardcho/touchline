@@ -1,4 +1,6 @@
 import {PALETTE,upcomingGame,matchup} from './engine.mjs';
+import {canStartGame} from './session.mjs';
+import {breakWhistleSecondsFor,soundEnabled} from './preferences.mjs';
 // Recorded assets are decoded once per page, then scheduled with Web Audio offline.
 // Synthesized cues and device speech remain a fallback if an asset cannot load.
 export const TEAM_CALLOUTS = Object.freeze(PALETTE.flatMap((first,i)=>PALETTE.slice(i+1).flatMap(second=>['up','deck'].map(role=>({
@@ -18,10 +20,12 @@ export const AUDIO_FILES = Object.freeze({
 });
 // Trim only measured leading room tone so the first audible syllable lands on the clock boundary.
 export const AUDIO_START_OFFSETS = Object.freeze({'count-3':0.05,'count-4':0.07,'count-5':0.11,thirty:0.10,ten:0.06});
+const whistlePart=part=>({...part,frequency:2600,type:'sine',volume:0.17});
 export const SOUND_PLANS = {
   start: [{at:0, duration:1.25, frequency:2600, type:'sine', volume:0.17}],
   count: [{at:0, duration:0.12, frequency:880, type:'sine', volume:0.14}],
-  whistle: [{at:0, duration:0.4}, {at:0.85, duration:0.45}, {at:1.75, duration:1.6}].map(p=>({...p, frequency:2600, type:'sine', volume:0.17}))
+  whistle: [{at:0, duration:0.4}, {at:0.85, duration:0.45}, {at:1.75, duration:1.6}].map(whistlePart),
+  'break-whistle': [{at:0,duration:0.24},{at:0.39,duration:0.28}].map(whistlePart)
 };
 export function lineupFor(state, offset=1) {
   const colorsAt=offset=>{const game=upcomingGame(state,offset);return [...matchup(game.teams,game.game)].map(t=>{
@@ -31,6 +35,14 @@ export function lineupFor(state, offset=1) {
   const upText=`Team ${up[0]} and team ${up[1]}, you're up!`,deckText=`Team ${deck[0]} and team ${deck[1]}, you're on deck!`;
   return {up,deck,upText,deckText,text:`${upText} ${deckText}`};
 }
+export const BREAK_WHISTLE_COUNT_DELAY = 0.7;
+export function breakWhistleAt(state) {
+  const leadMs=breakWhistleSecondsFor(state.audio)*1000;
+  if(state.phase!=='changeover' || (state.audio && !soundEnabled(state.audio,'break-whistle')) ||
+     (state.phaseMs??state.changeMs)<leadMs ||
+     !Number.isFinite(state.deadline) || !canStartGame(state,state.deadline))return null;
+  return state.deadline-leadMs;
+}
 export function timerCue(before, after, now) {
   if(!before.finished && after.finished && before.running && now>=after.finishedAt && now-after.finishedAt<=1500)return 'whistle';
   if (!before.running || !after.running) return null;
@@ -38,6 +50,11 @@ export function timerCue(before, after, now) {
   const recent = at => now >= at && now-at <= 1500;
   if (after.phase==='changeover' && (before.phase!=='changeover'||before.game!==after.game||before.segment!==after.segment)) return recent(after.deadline-changeMs) ? 'whistle' : null;
   if (after.phase==='game' && (before.phase!=='game'||before.game!==after.game||before.segment!==after.segment)) return recent(after.deadline-(after.phaseMs??gameMs)) ? 'start' : null;
+  const breakAt=breakWhistleAt(after);
+  if(breakAt!==null && recent(breakAt)){
+    const threshold=after.deadline-breakAt;
+    if(before.remaining>threshold && after.remaining<=threshold)return 'break-whistle';
+  }
   // Never carry a warning across a game boundary or replay stale background cues.
   if(after.phase==='game' && before.phase==='game' && before.game===after.game && before.segment===after.segment) {
     for(const [threshold,cue] of [[10000,'ten'],[30000,'thirty'],[60000,'minute']])
@@ -53,6 +70,8 @@ export function timerLeadCue(before, after, lead=500) {
       if((after.phaseMs??after.gameMs)>threshold && crossed(threshold))return cue;
     if(crossed(0))return 'whistle';
   }
+  const breakAt=breakWhistleAt(after);
+  if(breakAt!==null && crossed(after.deadline-breakAt))return 'break-whistle';
   if(['changeover','countdown'].includes(after.phase)) {
     for(let n=5;n>=1;n--)if(crossed(n*1000))return 'countdown';
     if(crossed(0))return 'start';
@@ -113,11 +132,11 @@ export class MatchSounds {
   }
   stopSpeech() {this.stopGroup('voice'); try {this.speech?.cancel();} catch {} }
   stop() { this.generation++;for(const timer of this.previewTimers) clearTimeout(timer);this.previewTimers.clear();this.stopSpeech(); for(const node of this.active) {try {node.stop();} catch {}} this.active.clear();this.groups.clear(); }
-  sayCount(number) {
+  sayCount(number,{delay=0}={}) {
     if(!Number.isInteger(number) || number<1 || number>5) return false;
     this.stopGroup('whistle');this.stopGroup('crowd');
-    if(this.buffers.has(`count-${number}`)){this.stopSpeech();return this.recorded(`count-${number}`,{group:'voice'});}
-    return this.speak(String(number),1.25);
+    if(this.buffers.has(`count-${number}`)){this.stopSpeech();return this.recorded(`count-${number}`,{at:delay,group:'voice'});}
+    return this.speak(String(number),1.25,delay);
   }
   speak(text,rate=1,delay=0) {
     if(!this.speech || !this.Utterance) return this.play('count');
@@ -165,30 +184,34 @@ export class MatchSounds {
       this.previewTimers.add(timer);
     }
   }
-  play(name,{crowd=false,crowdVolume=0.45}={}) {
+  play(name,{crowd=false,crowdVolume=0.45,shortWhistle=false}={}) {
     if(['minute','thirty','ten'].includes(name)) {
       if(this.buffers.has(name)){this.stopSpeech();return this.recorded(name,{group:'voice'});}
       return this.speak({minute:'One minute remaining',thirty:'Thirty seconds remaining',ten:'Ten seconds remaining'}[name]);
     }
     if(name==='crowd')return this.recorded('crowd',{volume:0.45,group:'crowd'});
     if(name==='substitution'){this.stopGroup('effect');return this.recorded('substitution',{volume:1,group:'effect'});}
-    if(name==='start'){this.stopGroup('crowd');this.stopGroup('whistle');this.stopSpeech();}
-    if((name==='start'||name==='whistle') && this.buffers.has('referee')) {
-      this.stopGroup('whistle');
-      for(const p of SOUND_PLANS[name])this.recorded('referee',{at:p.at,duration:p.duration,volume:1,group:'whistle'});
+    if(name==='start'){this.stopGroup('crowd');this.stopGroup('whistle');this.stopGroup('break-whistle');this.stopSpeech();}
+    const plan=shortWhistle&&name==='whistle'?'break-whistle':name;
+    const referee=['start','whistle','break-whistle'].includes(name);
+    if(referee && this.buffers.has('referee')) {
+      const group=plan==='break-whistle'?'break-whistle':'whistle';
+      if(group==='break-whistle')this.stopGroup('whistle');
+      this.stopGroup(group);
+      for(const p of SOUND_PLANS[plan])this.recorded('referee',{at:p.at,duration:p.duration,volume:1,group});
       if(name==='whistle' && crowd)this.recorded('crowd',{at:3.35,volume:crowdVolume,group:'crowd'});
       return true;
     }
     if (!this.context || this.context.state!=='running') return false;
     const ctx=this.context, base=ctx.currentTime+0.02;
-    for(const p of SOUND_PLANS[name] || []) {
+    for(const p of SOUND_PLANS[plan] || []) {
       const osc=ctx.createOscillator(), gain=ctx.createGain(), filter=ctx.createBiquadFilter();
       osc.type=p.type;osc.frequency.value=p.frequency;filter.type='lowpass';filter.frequency.value=6000;
       osc.connect(filter);filter.connect(gain);gain.connect(ctx.destination);
       const start=base+p.at, end=start+p.duration;
       gain.gain.setValueAtTime(0.0001,start);gain.gain.exponentialRampToValueAtTime(p.volume,start+0.015);
       {gain.gain.setValueAtTime(p.volume,Math.max(start+0.02,end-0.035));gain.gain.exponentialRampToValueAtTime(0.0001,end);}
-      if(name==='whistle' || name==='start') {
+      if(referee) {
         const wobble=ctx.createOscillator(), depth=ctx.createGain();wobble.frequency.value=34;depth.gain.value=65;
         wobble.connect(depth);depth.connect(osc.frequency);wobble.start(start);wobble.stop(end);this.active.add(wobble);
         wobble.onended=()=>{this.active.delete(wobble);wobble.disconnect();depth.disconnect();};

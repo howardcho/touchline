@@ -1,5 +1,5 @@
 import {settle} from './engine.mjs';
-import {lineupFor} from './sounds.mjs';
+import {lineupFor,breakWhistleAt} from './sounds.mjs';
 
 const HORIZON_MS=12*60*60*1000;
 const MIN_LEAD_MS=250;
@@ -19,11 +19,16 @@ export function backgroundAudioEvents(state,now=Date.now(),horizonMs=HORIZON_MS)
         if((simulation.phaseMs??simulation.gameMs)>threshold&&at>now+MIN_LEAD_MS)events.push({at:at-now,type:'warning',cue,teams:simulation.teams>2?lineupFor(simulation).up:[]});
       }
       const after=structuredClone(simulation);settle(after,deadline+1);
-      events.push({at:deadline-now,type:'whistle',teams:!after.finished&&simulation.teams>2?lineupFor(simulation).up:[]});
+      const shortWhistle=breakWhistleAt(after)===deadline;
+      events.push({at:deadline-now,type:'whistle',shortWhistle,teams:!after.finished&&simulation.teams>2?lineupFor(simulation).up:[]});
     }else if(['changeover','countdown'].includes(simulation.phase)){
+      const breakAt=breakWhistleAt(simulation);
+      const phaseStart=deadline-(simulation.phaseMs??simulation.changeMs);
+      if(breakAt!==null && breakAt>now && breakAt>phaseStart)
+        events.push({at:breakAt-now,type:'break-whistle'});
       for(let count=5;count>=1;count--){
         const at=deadline-count*1000;
-        if(at>now+MIN_LEAD_MS)events.push({at:at-now,type:'count',count});
+        if(at>=phaseStart && at>now+MIN_LEAD_MS)events.push({at:at-now,type:'count',count,withBreakWhistle:at===breakAt});
       }
       events.push({at:deadline-now,type:'start'});
     }

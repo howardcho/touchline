@@ -11,7 +11,8 @@ const fixture=()=>{
  return {sounds:new NativeMatchSounds(bridge),bridge,commands};
 };
 test('native audio prepares bundled recordings without a browser AudioContext',async()=>{
- const {sounds,commands,bridge}=fixture();assert.equal(await sounds.unlock(),true);
+ const {sounds,commands,bridge}=fixture();assert.deepEqual(await Promise.all([sounds.unlock(),sounds.unlock()]),[true,true]);
+ assert.equal(await sounds.unlock(),true);
  assert.equal(sounds.context,null);assert.deepEqual(sounds.failedAssets,[]);
  assert.deepEqual(commands,[{action:'prepare'}]);
  assert.ok(createMatchSounds({webkit:{messageHandlers:{touchlineAudio:bridge}}}) instanceof NativeMatchSounds);
@@ -65,13 +66,13 @@ test('native background schedule expands warnings and final whistle into recorde
 });
 test('offline packaged UI boots with native audio and preserves shared settings/session separation',()=>{
  execFileSync('python3',['ios/prepare_web.py'],{cwd:new URL('..',import.meta.url)});
- const elements=new Map(),stored=new Map(),element=id=>{
+ const events=new Map(),elements=new Map(),stored=new Map(),element=id=>{
   if(!elements.has(id))elements.set(id,{checked:false,hidden:false,style:{},textContent:'',setAttribute(){},addEventListener(){},querySelectorAll(){return [];}});
   return elements.get(id);
  };
  const context=vm.createContext({console,structuredClone,setInterval(){},setTimeout,clearTimeout,
   localStorage:{getItem:key=>stored.get(key)??null,setItem:(key,value)=>stored.set(key,value),removeItem:key=>stored.delete(key)},
-  document:{getElementById:element,querySelectorAll:()=>[],addEventListener(){},visibilityState:'visible'},
+  document:{getElementById:element,querySelectorAll:()=>[],addEventListener(type,handler){events.set(type,handler);},visibilityState:'visible'},
   navigator:{},webkit:{messageHandlers:{touchlineAudio:{postMessage:async()=>({})},touchlineHost:{postMessage(){}}}},
   window:{addEventListener(){}}});
  const bundle=readFileSync(new URL('../ios/Touchline/Web/touchline.js',import.meta.url),'utf8');
@@ -81,4 +82,34 @@ test('offline packaged UI boots with native audio and preserves shared settings/
  assert.equal(JSON.parse(stored.get('touchline-preferences-v1')).profiles[5].gameMs,240000);
  const html=readFileSync(new URL('../ios/Touchline/Web/index.html',import.meta.url),'utf8');
  assert.ok(html.includes('<script src="touchline.js"></script>'));assert.ok(!html.includes('type="module"'));
+ assert.match(html,/id="break-whistle-time"/);assert.match(html,/id="session-break-whistle-time"/);
+ const minutes={value:'',validity:{}},seconds={value:'30',validity:{}};
+ const row={querySelector:selector=>selector.includes('minutes')?minutes:seconds};
+ for(const field of [minutes,seconds])Object.assign(field,{matches:()=>true,closest:()=>row});
+ events.get('focusout')({target:minutes});
+ assert.equal(minutes.value,'0');
+ seconds.value='90';
+ events.get('focusout')({target:seconds});
+ assert.deepEqual([minutes.value,seconds.value],['1','30']);
+});
+
+test('foreground and background use two short referee blasts and respect whistle mute',async()=>{
+ const {sounds,commands}=fixture();await sounds.unlock();
+ const blasts=commands=>commands.filter(c=>c.name==='referee').map(({at,duration})=>[at,duration]);
+ sounds.play('break-whistle',{crowd:true});
+ const expected=[[0,.24],[.39,.28]];
+ assert.deepEqual(blasts(commands),expected);
+ assert.ok(!commands.some(c=>c.name==='crowd'));
+ const audio={sounds:true,crowd:true};
+ assert.deepEqual(blasts(sounds.backgroundCommands({type:'break-whistle'},audio)),expected);
+ const merged=sounds.backgroundCommands({type:'whistle',shortWhistle:true,teams:['Red','Blue']},audio);
+ assert.deepEqual(blasts(merged),expected);
+ assert.ok(merged.some(c=>c.name==='crowd'));
+ assert.ok(merged.some(c=>c.name==='up-Red-Blue'));
+ assert.deepEqual(sounds.backgroundCommands({type:'break-whistle'},{...audio,audioCues:{whistle:true,'break-whistle':false}}),[]);
+ const chirpOnly={...audio,audioCues:{whistle:false,'break-whistle':true}};
+ assert.deepEqual(blasts(sounds.backgroundCommands({type:'whistle',shortWhistle:true},chirpOnly)),expected);
+ const countdown=sounds.backgroundCommands({type:'count',count:3,withBreakWhistle:true},chirpOnly);
+ assert.equal(countdown.find(command=>command.name==='count-3').at,0.7);
+ assert.ok(!countdown.some(command=>command.group==='break-whistle'));
 });

@@ -1,9 +1,9 @@
-import {resolveSessionEnd,updateSessionEnd,END_MODES,validEndTime,prepareSessionGame,sessionBoundary} from './session.mjs';
-import {loadPreferences, savePreferences, durationOK, profileFor, selectProfile, shareEndDefaults, AUDIO_CUES, WARNING_CUES, LABEL_MODES, WEEKDAYS, labelModeFor, endScheduleFor, endSettingsForDate, audioFor, soundEnabled, warningCalloutEnabled} from './preferences.mjs';
+import {resolveSessionEnd,updateSessionEnd,END_MODES,validEndTime,prepareSessionGame,sessionBoundary,canStartGame} from './session.mjs';
+import {loadPreferences, savePreferences, durationOK, profileFor, selectProfile, shareEndDefaults, AUDIO_CUES, WARNING_CUES, LABEL_MODES, WEEKDAYS, labelModeFor, endScheduleFor, endSettingsForDate, audioFor, breakWhistleSecondsFor, soundEnabled, warningCalloutEnabled} from './preferences.mjs';
 import {createMatchSounds} from './native-audio.mjs';
 import {createSubstitutionApp} from './substitutions-ui.mjs';
 import {backgroundAudioEvents} from './background-audio.mjs';
-import {timerCue, timerLeadCue, changeoverCount, lineupFor} from './sounds.mjs';
+import {timerCue, timerLeadCue, changeoverCount, lineupFor, breakWhistleAt, BREAK_WHISTLE_COUNT_DELAY} from './sounds.mjs';
 import {summarizeSession} from './stats.mjs';
 import {SCHEDULES, TEAM_COUNTS, PALETTE, validColors, applySettings, colorsForTeams, completeColors, GAME_MS, CHANGE_MS, MAX_DURATION_MS, matchup, audit, fresh, settle, toggle, move, restartGame, adjustTime, updateSessionTiming, jumpToBoardGame, jumpToUpcomingGame, upcomingGames, changeTeamRoster, changeTeamColor, upcomingGame, boardGames, sessionGameEstimate, consecutiveColors, rosterColorChoices, endSession} from './engine.mjs';
 const $ = id => document.getElementById(id);
@@ -15,6 +15,18 @@ let preferences;
 try { preferences=loadPreferences(localStorage); } catch { preferences=loadPreferences({getItem:()=>null}); }
 wantWake=preferences.keepAwake;
 const activeAudio=()=>state?.audio??preferences;
+document.addEventListener('focusout',event=>{
+  const field=event.target;
+  if(!field.matches?.('[data-duration-minutes], [data-duration-seconds]'))return;
+  const row=field.closest('.duration-fields');
+  const minutes=row.querySelector('[data-duration-minutes]'),seconds=row.querySelector('[data-duration-seconds]');
+  if(field.value==='' && !field.validity.badInput)field.value='0';
+  if(minutes.validity.badInput || seconds.validity.badInput)return;
+  const m=Number(minutes.value),s=Number(seconds.value);
+  if(Number.isSafeInteger(m) && m>=0 && Number.isSafeInteger(s) && s>=60){
+    minutes.value=String(m+Math.floor(s/60));seconds.value=String(s%60);
+  }
+});
 function storageWarning() { $('save-note').textContent='Browser storage is unavailable. Settings will last only while this page stays open.'; }
 function persist() {
   try {
@@ -166,15 +178,21 @@ function playCue(cue) {
   // Kickoff clears any remaining celebration even when its whistle is muted.
   if(cue==='start')sounds.stop();
   const audio=activeAudio();
-  if(soundEnabled(audio,cue))sounds.play(cue,{crowd:soundEnabled(audio,'crowd'),crowdVolume:soundEnabled(audio,'lineup')?0.15:0.45});
-  else if(cue==='whistle' && soundEnabled(audio,'crowd'))sounds.play('crowd');
+  const shortWhistle=cue==='whistle' && !state.finished && breakWhistleAt(state)===state.deadline-(state.phaseMs??state.changeMs);
+  const crowd=soundEnabled(audio,'crowd'),lineup=soundEnabled(audio,'lineup');
+  if(soundEnabled(audio,cue))sounds.play(cue,{shortWhistle,crowd,crowdVolume:lineup?0.15:0.45});
+  else if(cue==='whistle'){
+    if(shortWhistle)sounds.play('break-whistle');
+    if(crowd)sounds.recorded('crowd',{at:shortWhistle?BREAK_WHISTLE_COUNT_DELAY:0,volume:0.45,group:'crowd'});
+  }
   if(cue==='whistle' && !state.finished && (state.pendingTeams?.teams??state.teams)>2 && soundEnabled(audio,'lineup')){
-    const lineup=lineupFor(state);sounds.sayUp(lineup.up,{delay:soundEnabled(audio,'whistle')?3.55:0});announce(lineup.upText);
+    const lineup=lineupFor(state);sounds.sayUp(lineup.up,{delay:soundEnabled(audio,'whistle')?3.55:shortWhistle?BREAK_WHISTLE_COUNT_DELAY+0.2:0});announce(lineup.upText);
   }
 }
 function cueAudible(cue) {
   const audio=activeAudio(),hasTeams=(state.pendingTeams?.teams??state.teams)>2;
-  if(cue==='whistle')return soundEnabled(audio,'whistle')||soundEnabled(audio,'crowd')||(hasTeams&&soundEnabled(audio,'lineup'));
+  if(cue==='whistle')return soundEnabled(audio,'whistle')||soundEnabled(audio,'crowd')||(hasTeams&&soundEnabled(audio,'lineup'))||
+    (soundEnabled(audio,'break-whistle')&&state.changeMs===breakWhistleSecondsFor(audio)*1000&&canStartGame(state,state.deadline+state.changeMs));
   if(WARNING_CUES.includes(cue))return soundEnabled(audio,cue)||(hasTeams&&warningCalloutEnabled(audio,cue));
   return soundEnabled(audio,cue);
 }
@@ -193,7 +211,10 @@ function tick() {
   }
   const count=changeoverCount(before,state,now);
   if(count!==null) {
-    if(soundEnabled(activeAudio(),'countdown') && document.visibilityState==='visible')sounds.sayCount(count);
+    if(soundEnabled(activeAudio(),'countdown') && document.visibilityState==='visible'){
+      const withWhistle=cue && breakWhistleAt(state)===state.deadline-count*1000;
+      sounds.sayCount(count,{delay:withWhistle?BREAK_WHISTLE_COUNT_DELAY:0});
+    }
     announce(`${count}. Next game starts soon.`);
   }
   if(!before.finished && state.finished){sounds.stop();playCue(cue);persist();render();announce('Session complete.');openSessionSummary();return;}
@@ -212,29 +233,28 @@ for(const b of document.querySelectorAll('[data-teams]')) b.addEventListener('cl
   const colors=colorsForTeams(teams,preferences.colors);
   state={...fresh(teams,colors,preferences.gameMs,preferences.changeMs),...ending,clockView:true,keepAwake:preferences.keepAwake,startCountdown:preferences.startCountdown,audio:audioFor(preferences),labelMode:labelModeFor(preferences),teamLabels:labelsForColors(colors)};
   wantWake=state.keepAwake;
+  if(activeAudio().sounds)void sounds.unlock();
   persist();render();$('start').focus();
   if(elapsedEnd)announce('The saved end time has passed. This session will run continuously unless you set a new end time in Session settings.');
 });
 $('start').onclick=async()=> {
   if(preparingStart)return;
-  sounds.stop();
-  const ready=activeAudio().sounds?sounds.unlock():Promise.resolve(false);
-  tick();
+  sounds.stop();tick();
   if(wantWake&&!wakeLock)acquireWake();
-  const initial=!state.running && state.phase==='game' && state.game===1 && !state.phaseStarted && state.startCountdown && !state.countdownDone;
-  const resumeOpening=!state.running && state.phase==='countdown';
-  if(initial || resumeOpening){
+  let audioReady=false;
+  if(!state.running && !state.finished && activeAudio().sounds){
     preparingStart=true;const original=state,generation=sounds.generation;render();
-    const audioReady=await ready;preparingStart=false;
+    audioReady=await sounds.unlock();preparingStart=false;
     if(state!==original || sounds.generation!==generation || state.finished){render();return;}
-    toggle(state,Date.now());persist();render();
-    if(initial && audioReady && state.running && state.phase==='countdown' && soundEnabled(activeAudio(),'countdown')){sounds.prime();sounds.sayCount(5);}
-    announce(state.finished?'Session complete.':initial?'Five-second countdown.':'Countdown resumed.');return;
   }
   const beginning=!state.running && state.phase==='game' && !state.phaseStarted;
+  const initial=beginning && state.game===1 && state.startCountdown && !state.countdownDone;
+  const resumeOpening=!state.running && state.phase==='countdown';
   toggle(state,Date.now());if(!state.running)sounds.stop();persist();render();
-  const startedState=state,startedGame=state.game,generation=sounds.generation;
-  if(await ready) {if(generation===sounds.generation && beginning && state===startedState && state.running && state.phase==='game' && state.game===startedGame)playCue('start');}
+  if(initial && audioReady && state.running && state.phase==='countdown' && soundEnabled(activeAudio(),'countdown')){
+    sounds.prime();sounds.sayCount(5);
+  }else if(beginning && audioReady && state.running && state.phase==='game')playCue('start');
+  if(initial || resumeOpening)announce(state.finished?'Session complete.':initial?'Five-second countdown.':'Countdown resumed.');
 };
 let rosterAction='add';
 function openRosterPicker(action) {
@@ -371,7 +391,7 @@ for(const tab of document.querySelectorAll('[data-settings-tab]')) {
 // Reveal invalid timer fields before native validation tries to focus them.
 $('settings-form').addEventListener('invalid',event=>{
   const panel=event.target.closest('[role=tabpanel]');
-  if(panel)selectSettingsTab(panel.id==='settings-session-panel'?'session':'game');
+  if(panel)selectSettingsTab(panel.id==='settings-audio-panel'?'audio':panel.id==='settings-session-panel'?'session':'game');
 },true);
 let settingsDrafts,settingsTeam,settingsKeepAwake,settingsEndDay=new Date().getDay();
 function openSettings() {
@@ -399,8 +419,17 @@ function fillSettings() {
   $('end-time-now').textContent=`Local time now: ${new Date().toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}`;
   for(const cue of AUDIO_CUES)$(`${cue}-enabled`).checked=source.audioCues[cue];
   for(const cue of WARNING_CUES)$(`${cue}-callout-enabled`).checked=source.warningCallouts[cue];
+  fillBreakWhistleTime('',source);
   syncDefaultCalloutFields();
   $('sound-status').textContent='';$('settings-error').textContent='';
+}
+for(const prefix of ['', 'session-'])$(prefix+'break-whistle-enabled').onchange=()=>{
+  $(prefix+'break-whistle-time').disabled=!$(prefix+'break-whistle-enabled').checked;
+};
+function fillBreakWhistleTime(prefix,source){
+  const field=$(prefix+'break-whistle-time');
+  field.value=breakWhistleSecondsFor(source);
+  field.disabled=!$(prefix+'break-whistle-enabled').checked;
 }
 function syncDefaultCalloutFields(){for(const cue of WARNING_CUES)$(`${cue}-callout-enabled`).disabled=!$('lineup-enabled').checked;}
 $('lineup-enabled').onchange=syncDefaultCalloutFields;
@@ -471,6 +500,7 @@ function readSettingsDraft() {
   draft.sounds=$('sounds-enabled').checked;
   draft.crowd=$('crowd-enabled').checked;
   draft.audioCues=Object.fromEntries(AUDIO_CUES.map(cue=>[cue,$(`${cue}-enabled`).checked]));
+  draft.breakWhistleSeconds=breakWhistleSecondsFor({breakWhistleSeconds:Number($('break-whistle-time').value)});
   draft.warningCallouts=Object.fromEntries(WARNING_CUES.map(cue=>[cue,$(`${cue}-callout-enabled`).checked]));
   return draft;
 }
@@ -511,12 +541,14 @@ function fillLiveAudio(){
   $('session-sounds-enabled').checked=audio.sounds;$('session-crowd-enabled').checked=audio.crowd;
   for(const cue of AUDIO_CUES)$(`session-${cue}-enabled`).checked=audio.audioCues[cue];
   for(const cue of WARNING_CUES)$(`session-${cue}-callout-enabled`).checked=audio.warningCallouts[cue];
+  fillBreakWhistleTime('session-',audio);
   syncLiveCalloutFields();$('session-sound-status').textContent='';
 }
 function readLiveAudio(){
   return audioFor({
     sounds:$('session-sounds-enabled').checked,crowd:$('session-crowd-enabled').checked,
     audioCues:Object.fromEntries(AUDIO_CUES.map(cue=>[cue,$(`session-${cue}-enabled`).checked])),
+    breakWhistleSeconds:Number($('session-break-whistle-time').value),
     warningCallouts:Object.fromEntries(WARNING_CUES.map(cue=>[cue,$(`session-${cue}-callout-enabled`).checked]))
   });
 }
@@ -546,7 +578,7 @@ function syncSessionEndFields(){
 }
 $('session-end-enabled').onchange=syncSessionEndFields;$('session-end-mode').onchange=syncSessionEndFields;
 $('cancel-timing').onclick=()=>$('timing-dialog').close();
-$('timing-form').addEventListener('invalid',event=>{if(event.target.closest('#live-session-panel'))selectLiveSettingsTab('session');},true);
+$('timing-form').addEventListener('invalid',event=>{if(event.target.closest('#live-audio-panel'))selectLiveSettingsTab('audio');else if(event.target.closest('#live-session-panel'))selectLiveSettingsTab('session');},true);
 $('timing-form').onsubmit=event=>{
   event.preventDefault();
   try {
@@ -574,7 +606,7 @@ $('timing-form').onsubmit=event=>{
       shareEndDefaults(preferences,saved);
     }
     wantWake=state.keepAwake;if(wantWake)acquireWake();else releaseWake();
-    if(!audio.sounds)sounds.stop();
+    if(!audio.sounds)sounds.stop();else void sounds.unlock();
     persist();render();$('timing-dialog').close();announce(saveDefaults?`Session settings updated and saved as the ${state.teams}-team defaults.`:'Session settings updated. Saved defaults unchanged.');
   }catch(error){$('timing-error').textContent=error.message;}
 };
@@ -685,9 +717,14 @@ async function acquireWake() {
 function setWakeStatus(message){$('session-wake-status').textContent=message;$('wake-support-note').textContent=message==='Not supported in this browser'?message:'';}
 async function releaseWake(){nativeHost?.postMessage({keepAwake:false});try{await wakeLock?.release();}catch{}wakeLock=null;setWakeStatus('');}
 if(!nativeHost && !('wakeLock' in navigator)) { $('keep-awake-enabled').disabled=true;$('session-keep-awake').disabled=true;setWakeStatus('Not supported in this browser'); }
-document.addEventListener('visibilitychange',()=>{
+document.addEventListener('visibilitychange',async()=>{
   if(document.visibilityState!=='visible'){
-    if(state?.running&&!state.finished)sounds.scheduleBackground?.(backgroundAudioEvents(state,Date.now()),activeAudio());
+    const session=state;
+    if(sounds.scheduleBackground && session?.running && !session.finished && activeAudio().sounds &&
+       (sounds.buffers.size || await sounds.unlock()) &&
+       document.visibilityState!=='visible' && state===session && session.running && !session.finished) {
+      sounds.scheduleBackground(backgroundAudioEvents(session,Date.now()),activeAudio());
+    }
   }else{
     sounds.cancelBackground?.();tick();if(wantWake&&!wakeLock)acquireWake();
   }
@@ -695,6 +732,9 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('pagehide',persist);
 restore();if(state){delete state.premiumUnlocked;delete state.accessLimitMs;delete state.accessEndAt;if(state.finishReason==='premium-limit'){delete state.finished;delete state.finishedAt;delete state.finishReason;state.running=false;state.deadline=null;state.remaining=state.phase==='game'?state.gameMs:state.changeMs;}settle(state,Date.now());}persist();render();setInterval(tick,200);setInterval(()=>{if(state?.running)persist();},5000);
-if(nativeHost)$('install-button').hidden=true;
+if(nativeHost){
+  $('install-button').hidden=true;
+  if(state?.running && !state.finished && activeAudio().sounds)void sounds.unlock();
+}
 if(!nativeHost && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(()=>{});
 createSubstitutionApp({sounds});

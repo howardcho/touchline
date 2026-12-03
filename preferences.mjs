@@ -1,6 +1,6 @@
 import {END_MODES,validEndTime} from './session.mjs';
 import {GAME_MS, CHANGE_MS, MAX_DURATION_MS, validColors, TEAM_COUNTS, completeColors} from './engine.mjs';
-export const AUDIO_CUES = Object.freeze(['start','minute','thirty','ten','whistle','countdown','lineup']);
+export const AUDIO_CUES = Object.freeze(['start','minute','thirty','ten','whistle','break-whistle','countdown','lineup']);
 export const WARNING_CUES = Object.freeze(['minute','thirty','ten']);
 export const LABEL_MODES = Object.freeze(['colors','letters']);
 export const WEEKDAYS = Object.freeze([
@@ -14,16 +14,26 @@ export const WEEKDAYS = Object.freeze([
 ]);
 export const labelModeFor = source => LABEL_MODES.includes(source?.labelMode) ? source.labelMode : 'colors';
 const DEFAULT_WARNING_CALLOUTS = Object.freeze({minute:false,thirty:false,ten:true});
+export const breakWhistleSecondsFor = source => {
+  const seconds=source?.breakWhistleSeconds;
+  return Number.isInteger(seconds) && seconds>=1 && seconds<=MAX_DURATION_MS/1000 ? seconds : 10;
+};
+function cueEnabled(source,cue) {
+  const enabled=source.audioCues?.[cue];
+  if(typeof enabled==='boolean')return enabled;
+  return cue!=='break-whistle' || source.audioCues?.whistle!==false;
+}
 export function soundEnabled(preferences,cue) {
   if(!preferences.sounds)return false;
   if(cue==='crowd')return preferences.crowd===true;
-  return AUDIO_CUES.includes(cue) && preferences.audioCues?.[cue]!==false;
+  return AUDIO_CUES.includes(cue) && cueEnabled(preferences,cue);
 }
 export function audioFor(source={}) {
   return {
     sounds: typeof source.sounds==='boolean'?source.sounds:true,
     crowd: typeof source.crowd==='boolean'?source.crowd:true,
-    audioCues:Object.fromEntries(AUDIO_CUES.map(cue=>[cue,typeof source.audioCues?.[cue]==='boolean'?source.audioCues[cue]:true])),
+    audioCues:Object.fromEntries(AUDIO_CUES.map(cue=>[cue,cueEnabled(source,cue)])),
+    breakWhistleSeconds:breakWhistleSecondsFor(source),
     warningCallouts:Object.fromEntries(WARNING_CUES.map(cue=>[cue,typeof source.warningCallouts?.[cue]==='boolean'?source.warningCallouts[cue]:DEFAULT_WARNING_CALLOUTS[cue]]))
   };
 }
@@ -76,7 +86,7 @@ function normalize(raw, legacy) {
   return normalized;
 }
 export const SESSION_END_KEYS = Object.freeze(['endEnabled','endTime','endSchedule','endMode','minGameMs']);
-const PROFILE_KEYS = ['gameMs','changeMs','colors','labelMode','sounds','crowd','audioCues','warningCallouts','startCountdown',...SESSION_END_KEYS];
+const PROFILE_KEYS = ['gameMs','changeMs','colors','labelMode','sounds','crowd','audioCues','breakWhistleSeconds','warningCallouts','startCountdown',...SESSION_END_KEYS];
 const endDefaultsFrom = source => structuredClone(Object.fromEntries(SESSION_END_KEYS.map(key=>[key,source[key]])));
 export function shareEndDefaults(preferences, source=preferences) {
   const shared=endDefaultsFrom(source);

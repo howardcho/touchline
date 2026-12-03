@@ -16,14 +16,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig true }
-    androidResources { noCompress 'mp3' }
+    androidResources { noCompress 'mp3', 'wav' }
 }
 
 tasks.register('prepareWeb', Exec) {
     workingDir rootProject.projectDir.parentFile
     commandLine 'python3', 'android/prepare_web.py'
     inputs.files(fileTree('../..') {
-        include '*.mjs', '*.html', '*.css', '*.png', '*.svg', '*.webmanifest', 'audio/**',
+        include '*.mjs', '*.html', '*.css', '*.png', '*.svg', '*.webmanifest', 'audio/**', 'android/audio/**',
                 'native/index.html', 'ios/prepare_web.py', 'android/prepare_web.py', 'android/host.js'
     })
     outputs.dir 'src/main/assets'

@@ -6,7 +6,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaMetadataRetriever;
-import android.media.MediaPlayer;
+import android.media.SoundPool;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -20,6 +20,10 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
@@ -28,11 +32,12 @@ import android.speech.tts.UtteranceProgressListener;
 final class DuckingAudio {
     private static final long DUCK_LEAD_MS = 500;
     private static final class Clip {
-        final String file; final double duration;
-        Clip(String file,double duration){this.file=file;this.duration=duration;}
+        final int soundId;
+        final double duration, offset;
+        Clip(int soundId,double duration,double offset){this.soundId=soundId;this.duration=duration;this.offset=offset;}
     }
     private static final class Entry {
-        final String group; Runnable start,cutoff; MediaPlayer player; String utteranceId;
+        final String group; Runnable start,cutoff; int streamId; String utteranceId;
         Entry(String group){this.group=group;}
     }
     private static final class ScheduledEvent {
@@ -44,6 +49,9 @@ final class DuckingAudio {
     private final AudioManager manager;
     private final AudioAttributes attributes;
     private final AudioFocusRequest focusRequest;
+    private final SoundPool soundPool;
+    private final FutureTask<Map<String,Clip>> preload;
+    private boolean closed;
     private TextToSpeech speech;
     private volatile boolean speechReady;
     private volatile Map<String,Clip> clips = Collections.emptyMap();
@@ -60,6 +68,9 @@ final class DuckingAudio {
         focusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attributes).setAcceptsDelayedFocusGain(false).setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener(change->{if(change<0)stop();},handler).build();
+        soundPool=new SoundPool.Builder().setMaxStreams(8).setAudioAttributes(attributes).build();
+        preload=new FutureTask<>(this::loadClips);
+        new Thread(preload,"Touchline audio preload").start();
         speech=new TextToSpeech(context,status->handler.post(()->configureSpeech(status)));
     }
     private void configureSpeech(int status) {
@@ -72,33 +83,60 @@ final class DuckingAudio {
         });
     }
 
-    // Called on the bridge thread; publish the complete catalog atomically.
-    synchronized JSONObject prepare() throws Exception {
-        if (clips.isEmpty()) {
-            JSONObject files;
-            try (java.io.InputStream stream=context.getAssets().open("audio-catalog.json")) {
-                java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
-                byte[] buffer=new byte[4096];int length;
-                while((length=stream.read(buffer))!=-1)bytes.write(buffer,0,length);
-                files=new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
-            }
-            Map<String,Clip> loaded = new HashMap<>();
-            Iterator<String> keys=files.keys();
-            while(keys.hasNext()) {
-                String key=keys.next(), file="audio/"+files.getString(key);
-                MediaMetadataRetriever metadata=new MediaMetadataRetriever();
-                try (AssetFileDescriptor descriptor=context.getAssets().openFd(file)) {
-                    metadata.setDataSource(descriptor.getFileDescriptor(),descriptor.getStartOffset(),descriptor.getLength());
-                    double duration=Double.parseDouble(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION))/1000.0;
-                    if(!Double.isFinite(duration)||duration<=0)throw new IllegalStateException("Invalid clip: "+key);
-                    loaded.put(key,new Clip(file,duration));
-                } finally { metadata.release(); }
-            }
-            clips=Collections.unmodifiableMap(loaded);
-            android.util.Log.i("Touchline","Prepared " + clips.size() + " native audio clips");
+    private Map<String,Clip> loadClips() throws Exception {
+        JSONObject files;
+        try (java.io.InputStream stream=context.getAssets().open("audio-catalog.json")) {
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+            byte[] buffer=new byte[4096];int length;
+            while((length=stream.read(buffer))!=-1)bytes.write(buffer,0,length);
+            files=new JSONObject(new String(bytes.toByteArray(),StandardCharsets.UTF_8));
         }
+        Semaphore loadedSamples=new Semaphore(0);
+        Map<Integer,Integer> loadStatuses=new ConcurrentHashMap<>();
+        synchronized(this) {
+            if(closed)return Collections.emptyMap();
+            soundPool.setOnLoadCompleteListener((pool,id,status)->{
+                loadStatuses.put(id,status);
+                loadedSamples.release();
+            });
+        }
+        Map<String,Clip> loaded=new HashMap<>();
+        Iterator<String> keys=files.keys();
+        while(keys.hasNext()) {
+            String key=keys.next();
+            JSONObject sample=files.getJSONObject(key);
+            String file=sample.getString("file");
+            double offset=sample.getDouble("offset");
+            MediaMetadataRetriever metadata=new MediaMetadataRetriever();
+            try (AssetFileDescriptor descriptor=context.getAssets().openFd(file)) {
+                metadata.setDataSource(descriptor.getFileDescriptor(),descriptor.getStartOffset(),descriptor.getLength());
+                double duration=Double.parseDouble(metadata.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION))/1000.0;
+                if(!Double.isFinite(duration)||duration<=0)throw new IllegalStateException("Invalid clip: "+key);
+                int soundId;
+                synchronized(this) {
+                    if(closed)return Collections.emptyMap();
+                    soundId=soundPool.load(descriptor,1);
+                }
+                if(soundId!=0)loaded.put(key,new Clip(soundId,duration+offset,offset));
+            } catch(Exception error) {
+                android.util.Log.w("Touchline","Could not preload "+key,error);
+            } finally {metadata.release();}
+        }
+        loadedSamples.tryAcquire(loaded.size(),10,TimeUnit.SECONDS);
+        synchronized(this) {
+            if(closed)return Collections.emptyMap();
+            soundPool.setOnLoadCompleteListener(null);
+        }
+        loaded.values().removeIf(clip->loadStatuses.getOrDefault(clip.soundId,-1)!=0);
+        android.util.Log.i("Touchline","Preloaded "+loaded.size()+" native audio clips");
+        clips=Collections.unmodifiableMap(loaded);
+        return clips;
+    }
+
+    // The WebView bridge may wait for the preload without blocking the UI thread.
+    JSONObject prepare() throws Exception {
         JSONObject durations=new JSONObject();
-        for(Map.Entry<String,Clip> entry:clips.entrySet())durations.put(entry.getKey(),entry.getValue().duration);
+        for(Map.Entry<String,Clip> entry:preload.get().entrySet())durations.put(entry.getKey(),entry.getValue().duration);
         return durations;
     }
 
@@ -112,9 +150,9 @@ final class DuckingAudio {
                 Clip clip=clips.get(command.getString("name"));
                 String group=command.getString("group");
                 double delay=command.getDouble("at"),duration=command.getDouble("duration"),offset=command.optDouble("offset",0),volume=command.getDouble("volume");
-                if(clip==null || !validGroup(group) || !inRange(delay,0,60) || !inRange(duration,0.001,120) || !inRange(offset,0,clip==null?0:Math.max(0,clip.duration-0.001)) || !inRange(volume,0,1))
+                if(clip==null || !validGroup(group) || !inRange(delay,0,60) || !inRange(duration,0.001,120) || Math.abs(offset-clip.offset)>0.0001 || !Double.isFinite(offset) || !inRange(volume,0,1))
                     throw new IllegalArgumentException("Invalid audio command");
-                schedule(clip,group,delay,Math.min(duration,clip.duration-offset),offset,(float)volume);break;
+                schedule(clip,group,delay,Math.min(duration,clip.duration-offset),(float)volume);break;
             case "speak":
                 String text=command.getString("text");double speechDelay=command.getDouble("at"),rate=command.getDouble("rate");
                 if(text.trim().isEmpty()||text.length()>240||!inRange(speechDelay,0,60)||!inRange(rate,0.7,1.3))throw new IllegalArgumentException("Invalid speech command");
@@ -131,7 +169,7 @@ final class DuckingAudio {
         }
     }
     private static boolean validGroup(String group) {
-        return group.equals("voice")||group.equals("whistle")||group.equals("crowd")||group.equals("effect");
+        return group.equals("voice")||group.equals("whistle")||group.equals("break-whistle")||group.equals("crowd")||group.equals("effect");
     }
     private static boolean inRange(double n,double min,double max){return Double.isFinite(n)&&n>=min&&n<=max;}
 
@@ -172,29 +210,18 @@ final class DuckingAudio {
         handler.postDelayed(release,1100);
     }
 
-    private void schedule(Clip clip,String group,double delay,double duration,double offset,float volume) {
+    private void schedule(Clip clip,String group,double delay,double duration,float volume) {
         UUID id=UUID.randomUUID();Entry entry=new Entry(group);
         handler.removeCallbacks(release);
         acquireFocus();
         entry.start=()->{
             if(!entries.containsKey(id))return;
-            try {
-                MediaPlayer player=new MediaPlayer();entry.player=player;
-                player.setAudioAttributes(attributes);
-                try(AssetFileDescriptor descriptor=context.getAssets().openFd(clip.file)) {
-                    player.setDataSource(descriptor.getFileDescriptor(),descriptor.getStartOffset(),descriptor.getLength());
-                }
-                player.setVolume(volume,volume);
-                player.setOnCompletionListener(ignored->finish(id));
-                player.setOnErrorListener((ignored,what,extra)->{onError.accept("Audio unavailable. Check your device audio output.");finish(id);return true;});
-                player.prepare();if(offset>0)player.seekTo((int)Math.round(offset*1000));player.start();
-                // A single recording supplies the short/long referee whistle segments.
-                if(duration<clip.duration-0.01) {
-                    entry.cutoff=()->finish(id);handler.postDelayed(entry.cutoff,Math.round(duration*1000));
-                }
-            } catch(Exception error) {
-                onError.accept(error.getMessage()==null?"Unable to play this audio cue.":error.getMessage());finish(id);
+            entry.streamId=soundPool.play(clip.soundId,volume,volume,1,0,1f);
+            if(entry.streamId==0) {
+                onError.accept("Unable to play this audio cue.");finish(id);return;
             }
+            entry.cutoff=()->finish(id);
+            handler.postDelayed(entry.cutoff,Math.round(duration*1000));
         };
         entries.put(id,entry);handler.postDelayed(entry.start,Math.round(delay*1000));
     }
@@ -217,7 +244,7 @@ final class DuckingAudio {
         Entry entry=entries.remove(id);if(entry==null)return;
         handler.removeCallbacks(entry.start);
         if(entry.cutoff!=null)handler.removeCallbacks(entry.cutoff);
-        if(entry.player!=null){entry.player.setOnCompletionListener(null);entry.player.setOnErrorListener(null);entry.player.release();}
+        if(entry.streamId!=0)soundPool.stop(entry.streamId);
         if(entry.utteranceId!=null)speech.stop();
     }
     private void finish(UUID id){remove(id);releaseIfIdle();}
@@ -233,5 +260,8 @@ final class DuckingAudio {
         for(UUID id:new ArrayList<>(entries.keySet()))remove(id);
         abandonFocus();
     }
-    void shutdown() {stop();speechReady=false;if(speech!=null)speech.shutdown();}
+    synchronized void shutdown() {
+        stop();closed=true;preload.cancel(true);soundPool.release();
+        speechReady=false;if(speech!=null)speech.shutdown();
+    }
 }

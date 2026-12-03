@@ -488,3 +488,6 @@ body:has(#board.clock-view:not([hidden])){overflow:hidden;padding:0}
  .clock-view .playback-controls{min-width:0;grid-template-columns:repeat(5,minmax(44px,1fr));height:auto}
  .time-adjust-controls{grid-column:4 / span 2;grid-row:2}
 }
+
+.break-whistle-row{grid-column:1/-1;flex-wrap:wrap;padding:4px 0}.break-whistle-time{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600}.break-whistle-time input{width:6ch;min-width:60px;min-height:44px;padding:6px;font:inherit;color:var(--green);background:#fffef7;border:1px solid #b7c3ad;border-radius:9px}.break-whistle-time:has(input:disabled){opacity:.45}
+@media(max-width:540px){.break-whistle-row{display:grid;grid-template-columns:minmax(0,1fr) auto}.break-whistle-row .sound-test{grid-column:2;grid-row:1/3}}
