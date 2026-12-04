@@ -7,8 +7,8 @@ android {
         applicationId 'com.agedathletics.touchline'
         minSdk 26
         targetSdk 36
-        versionCode 19
-        versionName '1.1.8'
+        versionCode 20
+        versionName '1.1.9'
     }
     buildTypes { release { minifyEnabled false } }
     compileOptions {
@@ -16,14 +16,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig true }
-    androidResources { noCompress 'mp3', 'wav' }
+    androidResources { noCompress 'mp3' }
 }
 
 tasks.register('prepareWeb', Exec) {
     workingDir rootProject.projectDir.parentFile
     commandLine 'python3', 'android/prepare_web.py'
     inputs.files(fileTree('../..') {
-        include '*.mjs', '*.html', '*.css', '*.png', '*.svg', '*.webmanifest', 'audio/**', 'android/audio/**',
+        include '*.mjs', '*.html', '*.css', '*.png', '*.svg', '*.webmanifest', 'audio/**',
                 'native/index.html', 'ios/prepare_web.py', 'android/prepare_web.py', 'android/host.js'
     })
     outputs.dir 'src/main/assets'

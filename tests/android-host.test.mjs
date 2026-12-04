@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFileSync,existsSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {AUDIO_FILES,AUDIO_START_OFFSETS,MatchSounds} from '../sounds.mjs';
+import {AUDIO_FILES,MatchSounds} from '../sounds.mjs';
 import {createMatchSounds,NativeMatchSounds} from '../native-audio.mjs';
 const adapter=readFileSync(new URL('../android/host.js',import.meta.url),'utf8');
 
@@ -35,17 +35,8 @@ test('Android offline bundle boots the shared UI and ships the exact audio catal
  execFileSync('python3',['android/prepare_web.py'],{cwd:new URL('..',import.meta.url)});
  const root=new URL('../android/app/src/main/assets/',import.meta.url);
  const catalog=JSON.parse(readFileSync(new URL('audio-catalog.json',root)));
- assert.deepEqual(Object.keys(catalog),Object.keys(AUDIO_FILES));
- for(const [name,original] of Object.entries(AUDIO_FILES)){
-  const {file,offset}=catalog[name];
-  assert.ok(existsSync(new URL(`audio/${original}`,root)));
-  assert.equal(offset,AUDIO_START_OFFSETS[name]??0);
-  if(name==='crowd'||offset){
-   const pcm=readFileSync(new URL(file,root));
-   assert.equal(pcm.toString('ascii',8,12),'WAVE');
-   assert.ok(pcm.length<1_000_000);
-  }else assert.equal(file,`audio/${original}`);
- }
+ assert.deepEqual(catalog,AUDIO_FILES);
+ for(const file of Object.values(catalog))assert.ok(existsSync(new URL(`audio/${file}`,root)));
  const elements=new Map(),stored=new Map(),commands=[];
  const element=id=>{
   if(!elements.has(id))elements.set(id,{checked:false,hidden:false,style:{},textContent:'',setAttribute(){},addEventListener(){},querySelectorAll(){return [];}});

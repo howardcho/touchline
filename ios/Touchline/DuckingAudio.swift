@@ -3,22 +3,16 @@ import AVFoundation
 // Only activate during cues, then release the session so music returns to normal.
 final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDelegate {
     private static let duckLead: TimeInterval = 0.5
-    private struct Clip {
-        let players: [AVAudioPlayer]
-        var duration: TimeInterval { players[0].duration }
-    }
+    private struct Clip { let url: URL; let duration: TimeInterval }
     private struct Pending { let group: String; let task: DispatchWorkItem }
     private struct ScheduledEvent { let prime: DispatchWorkItem; let play: DispatchWorkItem }
     private var clips: [String: Clip] = [:]
-    private var preparing = false
-    private var prepareReplies: [([String: TimeInterval]) -> Void] = []
     private var players: [UUID: AVAudioPlayer] = [:]
     private var groups: [UUID: String] = [:]
     private var pending: [UUID: Pending] = [:]
     private var scheduledEvents: [UUID: ScheduledEvent] = [:]
     private var releaseTask: DispatchWorkItem?
     private var sessionActive = false
-    private var sessionDucking = false
     private var interruptionObserver: NSObjectProtocol?
     private let speech = AVSpeechSynthesizer()
     private let keeperEngine = AVAudioEngine()
@@ -43,6 +37,9 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
     func handle(_ command: [String: Any]) throws -> Any? {
         switch command["action"] as? String {
         case "armSchedule": break
+        case "prepare":
+            if clips.isEmpty { try loadClips() }
+            return clips.mapValues(\.duration)
         case "prime": try prime()
         case "play":
             guard let name = command["name"] as? String, let clip = clips[name],
@@ -105,7 +102,7 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
         guard let buffer = keeperBuffer else { return }
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        try session.setActive(true); sessionActive = true; sessionDucking = false
+        try session.setActive(true); sessionActive = true
         if !keeperRunning {
             keeperNode.scheduleBuffer(buffer, at: nil, options: [.loops])
             keeperRunning = true
@@ -124,7 +121,7 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true); sessionActive = true; sessionDucking = false
+            try session.setActive(true); sessionActive = true
             if !keeperEngine.isRunning { keeperEngine.prepare(); try keeperEngine.start() }
             if !keeperNode.isPlaying, let buffer = keeperBuffer {
                 keeperNode.scheduleBuffer(buffer, at: nil, options: [.loops]); keeperNode.play()
@@ -132,26 +129,7 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
         } catch { NSLog("Touchline background audio: %@", error.localizedDescription) }
     }
 
-    func preload(reply: (([String: TimeInterval]) -> Void)? = nil) {
-        if !clips.isEmpty { reply?(clips.mapValues(\.duration)); return }
-        if let reply { prepareReplies.append(reply) }
-        guard !preparing else { return }
-        preparing = true
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let loaded = Self.loadClips()
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.clips = loaded
-                self.preparing = false
-                let replies = self.prepareReplies
-                self.prepareReplies.removeAll()
-                let durations = loaded.mapValues(\.duration)
-                replies.forEach { $0(durations) }
-            }
-        }
-    }
-
-    private static func loadClips() -> [String: Clip] {
+    private func loadClips() throws {
         let root = Bundle.main.resourceURL!.appendingPathComponent("Web/audio")
         let palette = ["Red", "Blue", "Green", "Black", "Yellow", "Orange", "Purple", "Pink", "White", "Gray"]
         var files = ["referee": "referee.mp3", "crowd": "crowd.mp3", "minute": "minute.mp3", "thirty": "thirty.mp3", "ten": "ten.mp3", "substitution": "substitution.mp3"]
@@ -166,24 +144,16 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
         var loaded: [String: Clip] = [:]
         for (name, file) in files {
             let url = root.appendingPathComponent(file)
-            do {
-                // Retain in-memory recordings and their players without activating the audio session.
-                let data = try Data(contentsOf: url)
-                let players = try (0..<(name == "referee" ? 3 : 1)).map { _ in try AVAudioPlayer(data: data) }
-                loaded[name] = Clip(players: players)
-            } catch { NSLog("Touchline audio preload %@: %@", name, error.localizedDescription) }
+            loaded[name] = Clip(url: url, duration: try AVAudioPlayer(contentsOf: url).duration)
         }
-        return loaded
+        clips = loaded
     }
 
     private func activate() throws {
         releaseTask?.cancel(); releaseTask = nil
-        let session = AVAudioSession.sharedInstance()
-        if !sessionDucking {
-            try session.setCategory(.playback, mode: .default, options: [.duckOthers])
-            sessionDucking = true
-        }
         if !sessionActive {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [.duckOthers])
             try session.setActive(true)
             sessionActive = true
         }
@@ -195,19 +165,19 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
     }
 
     private func schedule(_ clip: Clip, group: String, delay: TimeInterval, duration: TimeInterval, offset: TimeInterval, volume: Float) throws {
+        // Prepare now to report missing/invalid audio through the bridge before scheduling it.
+        let player = try AVAudioPlayer(contentsOf: clip.url)
+        player.volume = volume; player.delegate = self
         try activate()
         let id = UUID()
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.pending[id] != nil else { return }
             self.pending.removeValue(forKey: id)
             do {
-                guard let player = clip.players.first(where: { candidate in
-                    !self.players.values.contains(where: { $0 === candidate })
-                }) else { throw AudioError.playbackFailed }
-                player.volume = volume; player.delegate = self; player.currentTime = offset
+                player.prepareToPlay(); player.currentTime = offset
                 self.players[id] = player; self.groups[id] = group
                 guard player.play() else { throw AudioError.playbackFailed }
-                if duration < clip.duration - offset - 0.01 {
+                if duration < clip.duration - 0.01 {
                     self.enqueue(after: duration, group: group) { [weak self] in self?.finish(id) }
                 }
             } catch {
@@ -284,7 +254,7 @@ final class DuckingAudio: NSObject, AVAudioPlayerDelegate, AVSpeechSynthesizerDe
         }
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
-            sessionActive = false; sessionDucking = false
+            sessionActive = false
         } catch { NSLog("Touchline audio release: %@", error.localizedDescription) }
     }
 

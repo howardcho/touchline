@@ -158,7 +158,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public String request(String raw) {
             try {
                 JSONObject command = new JSONObject(raw);
-                // Wait for the audio preload on WebView's bridge thread, off the UI thread.
+                // JS interfaces run on WebView's bridge thread. Metadata never blocks the UI thread.
                 if ("prepare".equals(command.optString("action"))) {
                     return new JSONObject().put("value",audio.prepare()).toString();
                 }
