@@ -1,4 +1,4 @@
-import {MatchSounds,AUDIO_FILES,AUDIO_START_OFFSETS,SOUND_PLANS,calloutKey,BREAK_WHISTLE_COUNT_DELAY} from './sounds.mjs';
+import {MatchSounds,AUDIO_FILES,SOUND_PLANS,calloutKey,BREAK_WHISTLE_COUNT_DELAY} from './sounds.mjs';
 import {soundEnabled,warningCalloutEnabled} from './preferences.mjs';
 // Native hosts own playback and audio focus; the browser stays silent.
 export class NativeMatchSounds extends MatchSounds {
@@ -30,7 +30,7 @@ export class NativeMatchSounds extends MatchSounds {
   }
   recorded(name,{at=0,duration,volume=1,group='effect'}={}) {
     if(!this.buffers.has(name))return false;
-    return this.send({action:'play',name,at,duration:duration??this.buffers.get(name).duration,offset:AUDIO_START_OFFSETS[name]??0,volume,group});
+    return this.send({action:'play',name,at,duration:duration??this.buffers.get(name).duration,volume,group});
   }
   prime() {return this.send({action:'prime'});}
   armBackground() {
@@ -39,7 +39,7 @@ export class NativeMatchSounds extends MatchSounds {
   }
   clip(name,{at=0,duration,volume=1,group='effect'}={}) {
     const clip=this.buffers.get(name);if(!clip)return null;
-    return {action:'play',name,at,duration:duration??clip.duration,offset:AUDIO_START_OFFSETS[name]??0,volume,group};
+    return {action:'play',name,at,duration:duration??clip.duration,volume,group};
   }
   pairCommand(pair,role,at=0) {
     const key=calloutKey(pair,role),clip=key&&this.clip(key,{at,group:'voice'});

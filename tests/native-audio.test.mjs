@@ -35,8 +35,23 @@ test('native team speech uses complete clips and countdown cancels competing cue
  assert.equal(clips[0].name,'up-Red-Blue');assert.equal(clips[0].at,3.55);
  assert.equal(clips[1].name,'deck-Black-Purple');assert.equal(clips[1].at,5.1);
  sounds.sayCount(5);assert.deepEqual(commands.slice(-4).map(command=>command.group),['whistle','crowd','voice','voice']);
- assert.equal(commands.at(-1).name,'count-5');assert.equal(commands.at(-1).offset,.11);
+ assert.equal(commands.at(-1).name,'count-5');
  sounds.previewCountdown();sounds.stop();assert.equal(sounds.previewTimers.size,0);assert.equal(commands.at(-1).action,'stop');assert.ok(sounds.generation>0);
+});
+test('native countdown and warning recordings play in full from the beginning',async()=>{
+ const {sounds,commands}=fixture();await sounds.unlock();
+ const audio={sounds:true};
+ for(const count of [1,2,3,4,5])sounds.sayCount(count);
+ for(const cue of ['minute','thirty','ten'])sounds.play(cue);
+ const foreground=commands.filter(command=>command.action==='play');
+ const events=[...[1,2,3,4,5].map(count=>({type:'count',count})),...['minute','thirty','ten'].map(cue=>({type:'warning',cue}))];
+ const background=events.flatMap(event=>sounds.backgroundCommands(event,audio)).filter(command=>command.action==='play');
+ assert.deepEqual(foreground,background);
+ assert.deepEqual(foreground.map(clip=>clip.name),['count-1','count-2','count-3','count-4','count-5','minute','thirty','ten']);
+ for(const clip of foreground){
+  assert.equal(clip.duration,1.3);
+  assert.ok(!Object.hasOwn(clip,'offset'));
+ }
 });
 test('letter team callouts use native device speech with the requested delay',async()=>{
  const {sounds,commands}=fixture();await sounds.unlock();

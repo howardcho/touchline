@@ -44,7 +44,7 @@ Touchline is free and all two- through five-team rotations are unlimited. The ap
 
 ## Music and audio ducking
 
-The timer primes `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` 0.5 seconds before predictable cues, then plays the recording at its exact timer threshold. Directly triggered audio plays immediately instead of adding a late half-second delay. Measured leading room tone is trimmed from the affected countdown and warning recordings so their first audible syllable lands on the clock boundary. Focus is abandoned after the final cue and a 1.1-second gap, keeping music reduced through closely spaced countdown, whistle, and callout clips.
+The timer primes `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` 0.5 seconds before predictable cues, then plays the recording at its exact timer threshold. Directly triggered audio plays immediately instead of adding a late half-second delay. Countdown and warning recordings play from the beginning. Focus is abandoned after the final cue and a 1.1-second gap, keeping music reduced through closely spaced countdown, whistle, and callout clips.
 
 While a rotation timer is active, a media-playback foreground service keeps the native cue schedule alive when Touchline is minimized. Android shows a low-priority “Touchline match timer” notification during that time. Pausing or ending the timer stops the service, cancels queued cues, and releases focus.
 
