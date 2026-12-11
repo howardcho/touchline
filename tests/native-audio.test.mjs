@@ -112,7 +112,7 @@ test('foreground and background use two short referee blasts and respect whistle
  const {sounds,commands}=fixture();await sounds.unlock();
  const blasts=commands=>commands.filter(c=>c.name==='referee').map(({at,duration})=>[at,duration]);
  sounds.play('break-whistle',{crowd:true});
- const expected=[[0,.24],[.39,.28]];
+ const expected=[[0,.12],[.18,.12]];
  assert.deepEqual(blasts(commands),expected);
  assert.ok(!commands.some(c=>c.name==='crowd'));
  const audio={sounds:true,crowd:true};
@@ -125,6 +125,6 @@ test('foreground and background use two short referee blasts and respect whistle
  const chirpOnly={...audio,audioCues:{whistle:false,'break-whistle':true}};
  assert.deepEqual(blasts(sounds.backgroundCommands({type:'whistle',shortWhistle:true},chirpOnly)),expected);
  const countdown=sounds.backgroundCommands({type:'count',count:3,withBreakWhistle:true},chirpOnly);
- assert.equal(countdown.find(command=>command.name==='count-3').at,0.7);
+ assert.equal(countdown.find(command=>command.name==='count-3').at,0.35);
  assert.ok(!countdown.some(command=>command.group==='break-whistle'));
 });

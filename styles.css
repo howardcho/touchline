@@ -491,3 +491,9 @@ body:has(#board.clock-view:not([hidden])){overflow:hidden;padding:0}
 
 .break-whistle-row{grid-column:1/-1;flex-wrap:wrap;padding:4px 0}.break-whistle-time{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600}.break-whistle-time input{width:6ch;min-width:60px;min-height:44px;padding:6px;font:inherit;color:var(--green);background:#fffef7;border:1px solid #b7c3ad;border-radius:9px}.break-whistle-time:has(input:disabled){opacity:.45}
 @media(max-width:540px){.break-whistle-row{display:grid;grid-template-columns:minmax(0,1fr) auto}.break-whistle-row .sound-test{grid-column:2;grid-row:1/3}}
+
+.end-time-fields{display:flex;gap:4px;min-width:0}
+.end-time-fields select{flex:1 1 0;min-width:0}
+#options-dialog .end-time-fields select,#timing-dialog .end-time-fields select{min-height:44px;padding:6px 2px;font-size:16px}
+.end-time-fields select:disabled{opacity:.45}
+@media(max-width:420px){.session-fields,.session-end-editor .session-fields{grid-template-columns:1fr}}

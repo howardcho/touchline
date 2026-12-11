@@ -23,7 +23,7 @@ export const SOUND_PLANS = {
   start: [{at:0, duration:1.25, frequency:2600, type:'sine', volume:0.17}],
   count: [{at:0, duration:0.12, frequency:880, type:'sine', volume:0.14}],
   whistle: [{at:0, duration:0.4}, {at:0.85, duration:0.45}, {at:1.75, duration:1.6}].map(whistlePart),
-  'break-whistle': [{at:0,duration:0.24},{at:0.39,duration:0.28}].map(whistlePart)
+  'break-whistle': [{at:0,duration:0.12},{at:0.18,duration:0.12}].map(whistlePart)
 };
 export function lineupFor(state, offset=1) {
   const colorsAt=offset=>{const game=upcomingGame(state,offset);return [...matchup(game.teams,game.game)].map(t=>{
@@ -33,7 +33,7 @@ export function lineupFor(state, offset=1) {
   const upText=`Team ${up[0]} and team ${up[1]}, you're up!`,deckText=`Team ${deck[0]} and team ${deck[1]}, you're on deck!`;
   return {up,deck,upText,deckText,text:`${upText} ${deckText}`};
 }
-export const BREAK_WHISTLE_COUNT_DELAY = 0.7;
+export const BREAK_WHISTLE_COUNT_DELAY = 0.35;
 export function breakWhistleAt(state) {
   const leadMs=breakWhistleSecondsFor(state.audio)*1000;
   if(state.phase!=='changeover' || (state.audio && !soundEnabled(state.audio,'break-whistle')) ||

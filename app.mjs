@@ -433,6 +433,33 @@ function fillBreakWhistleTime(prefix,source){
 }
 function syncDefaultCalloutFields(){for(const cue of WARNING_CUES)$(`${cue}-callout-enabled`).disabled=!$('lineup-enabled').checked;}
 $('lineup-enabled').onchange=syncDefaultCalloutFields;
+const use12HourClock=new Intl.DateTimeFormat(undefined,{hour:'numeric'}).resolvedOptions().hour12;
+const padTime=value=>String(value).padStart(2,'0');
+const endTimeOptions=(length,label)=>'<option value="">—</option>'+Array.from({length},(_,index)=>{
+  const value=label(index);return `<option value="${value}">${value}</option>`;
+}).join('');
+for(const id of ['end-time','session-end-time']){
+  $(id+'-hour').innerHTML=use12HourClock?endTimeOptions(12,index=>String(index+1)):endTimeOptions(24,padTime);
+  $(id+'-minute').innerHTML=endTimeOptions(60,padTime);
+  $(id+'-period').hidden=!use12HourClock;
+}
+function setEndTimeFields(id,time){
+  const [hour,minute]=time.split(':');
+  $(id+'-hour').value=hour&&use12HourClock?String(Number(hour)%12||12):hour;
+  $(id+'-minute').value=minute??'';
+  $(id+'-period').value=hour?(Number(hour)>=12?'pm':'am'):'';
+}
+function readEndTimeFields(id){
+  const hour=$(id+'-hour').value,minute=$(id+'-minute').value,period=$(id+'-period').value;
+  if(!hour||!minute||(use12HourClock&&!period))return '';
+  const hour24=use12HourClock?Number(hour)%12+(period==='pm'?12:0):Number(hour);
+  return `${padTime(hour24)}:${minute}`;
+}
+function enableEndTimeFields(id,enabled){
+  $(id+'-hour').disabled=!enabled;
+  $(id+'-minute').disabled=!enabled;
+  $(id+'-period').disabled=!enabled||!use12HourClock;
+}
 function fillEndSettings(source) {
   const schedule=endScheduleFor(source),scheduled=schedule.enabled,day=schedule.days[settingsEndDay];
   source.endSchedule=schedule;
@@ -442,14 +469,14 @@ function fillEndSettings(source) {
     button.setAttribute('aria-pressed',String(selected));button.classList.toggle('selected',selected);
   }
   $('end-enabled').checked=scheduled?day.enabled:source.endEnabled;
-  $('end-time').value=scheduled?day.time:source.endTime;
+  setEndTimeFields('end-time',scheduled?day.time:source.endTime);
   const name=WEEKDAYS[settingsEndDay].long;
   $('end-enabled-copy').textContent=scheduled?`End sessions on ${name}`:'Set a session end time';
   $('end-time-label').textContent=scheduled?`${name} end time`:'End time today';
   syncEndFields();
 }
 function storeEndSettings(source) {
-  const schedule=endScheduleFor(source),value=$('end-time').value;
+  const schedule=endScheduleFor(source),value=readEndTimeFields('end-time');
   if(schedule.enabled){
     schedule.days[settingsEndDay]={enabled:$('end-enabled').checked,time:validEndTime(value)?value:schedule.days[settingsEndDay].time};
     source.endSchedule=schedule;
@@ -462,7 +489,7 @@ function syncEndFields(){
   const source=settingsDrafts?.[settingsTeam],schedule=endScheduleFor(source??{}),enabled=$('end-enabled').checked;
   const anyEnabled=schedule.enabled?Object.values(schedule.days).some((day,index)=>Number(index)===settingsEndDay?enabled:day.enabled):enabled;
   const hard=$('end-mode').value==='hard';
-  $('end-time').disabled=!enabled;$('end-mode').disabled=!anyEnabled;
+  enableEndTimeFields('end-time',enabled);$('end-mode').disabled=!anyEnabled;
   $('min-game-minutes').disabled=!anyEnabled||!hard;$('min-game-seconds').disabled=!anyEnabled||!hard;
 }
 $('end-enabled').onchange=syncEndFields;$('end-mode').onchange=syncEndFields;
@@ -473,7 +500,7 @@ $('end-schedule-enabled').onchange=()=>{
 };
 for(const button of document.querySelectorAll('[data-end-day]'))button.onclick=()=>{
   const source=settingsDrafts[settingsTeam];
-  if($('end-enabled').checked&&!validEndTime($('end-time').value)){$('settings-error').textContent='Choose an end time for this day.';return;}
+  if($('end-enabled').checked&&!validEndTime(readEndTimeFields('end-time'))){$('settings-error').textContent='Choose an end time for this day.';return;}
   storeEndSettings(source);settingsEndDay=Number(button.dataset.endDay);fillEndSettings(source);$('settings-error').textContent='';
 };
 $('setup-settings').onclick=openSettings;
@@ -561,7 +588,8 @@ $('session-timing').onclick=()=>{
   }
   const ending=Number.isFinite(state.endAt);
   $('session-end-enabled').checked=ending;
-  $('session-end-time').value=ending?`${String(new Date(state.endAt).getHours()).padStart(2,'0')}:${String(new Date(state.endAt).getMinutes()).padStart(2,'0')}`:'';
+  const endTime=new Date(state.endAt);
+  setEndTimeFields('session-end-time',ending?`${padTime(endTime.getHours())}:${padTime(endTime.getMinutes())}`:'');
   $('session-end-mode').value=state.endMode??'hard';
   const minimum=state.minGameMs??Math.min(120000,state.gameMs);
   $('session-min-game-minutes').value=Math.floor(minimum/60000);$('session-min-game-seconds').value=minimum/1000%60;
@@ -573,7 +601,7 @@ $('session-timing').onclick=()=>{
 };
 function syncSessionEndFields(){
   const enabled=$('session-end-enabled').checked,hard=$('session-end-mode').value==='hard';
-  $('session-end-time').disabled=!enabled;$('session-end-mode').disabled=!enabled;
+  enableEndTimeFields('session-end-time',enabled);$('session-end-mode').disabled=!enabled;
   $('session-min-game-minutes').disabled=!enabled||!hard;$('session-min-game-seconds').disabled=!enabled||!hard;
 }
 $('session-end-enabled').onchange=syncSessionEndFields;$('session-end-mode').onchange=syncSessionEndFields;
@@ -588,14 +616,14 @@ $('timing-form').onsubmit=event=>{
     if($('session-end-enabled').checked&&$('session-end-mode').value==='hard'&&(!durationOK(minGameMs)||minGameMs>gameMs))throw new Error('Minimum final game must be at least 1 second and no longer than a full game.');
     const draft=structuredClone(state);
     updateSessionTiming(draft,gameMs,duration('session-change'),now);
-    updateSessionEnd(draft,{endEnabled:$('session-end-enabled').checked,endTime:$('session-end-time').value,endMode:$('session-end-mode').value,minGameMs},now);
+    updateSessionEnd(draft,{endEnabled:$('session-end-enabled').checked,endTime:readEndTimeFields('session-end-time'),endMode:$('session-end-mode').value,minGameMs},now);
     const audio=readLiveAudio();draft.audio=audio;draft.labelMode=LABEL_MODES.includes($('session-label-mode').value)?$('session-label-mode').value:'colors';draft.keepAwake=$('session-keep-awake').checked;
     Object.assign(state,draft);
     ensureTeamLabels();
     const saveDefaults=$('session-save-defaults').checked;
     if(saveDefaults){
       const teams=state.teams,saved=profileFor(preferences,teams);
-      const endEnabled=$('session-end-enabled').checked,endTime=$('session-end-time').value||saved.endTime;
+      const endEnabled=$('session-end-enabled').checked,endTime=readEndTimeFields('session-end-time')||saved.endTime;
       if(endScheduleFor(saved).enabled){
         saved.endSchedule=endScheduleFor(saved);
         saved.endSchedule.days[new Date(now).getDay()]={enabled:endEnabled,time:endTime};
